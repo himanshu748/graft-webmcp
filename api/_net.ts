@@ -74,6 +74,20 @@ function unbracketIPv6Host(host: string): string {
   return host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : host;
 }
 
+// An absolute DNS hostname may end with a root dot. Treat both spellings
+// identically for denylist, loopback, DNS resolution, and egress cache checks.
+function normalizePolicyHost(host: string): string {
+  return unbracketIPv6Host(host.toLowerCase()).replace(/\.$/, "");
+}
+
+/** Special-use names identify local services, not public web fetch targets. */
+function isLocalServiceHost(host: string): boolean {
+  return host === "localhost" || host.endsWith(".localhost") ||
+    host === "local" || host.endsWith(".local") ||
+    host === "home.arpa" || host.endsWith(".home.arpa") ||
+    host.endsWith(".internal");
+}
+
 /**
  * Server-side fetch is an SSRF surface, so every hop is validated rather than
  * only the URL the caller typed.
@@ -88,8 +102,8 @@ export async function assertPublicHost(target: URL): Promise<void> {
   if (target.username || target.password) {
     throw new IntakeError(400, "credentials", "URLs containing embedded credentials are not supported.");
   }
-  const host = unbracketIPv6Host(target.hostname.toLowerCase());
-  if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".internal")) {
+  const host = normalizePolicyHost(target.hostname);
+  if (isLocalServiceHost(host)) {
     throw new IntakeError(403, "private", "That host is not reachable from Graft.");
   }
   if (DENY_PATTERNS.some((pattern) => pattern.test(host))) {
@@ -112,6 +126,11 @@ export async function assertPublicHost(target: URL): Promise<void> {
   } catch {
     throw new IntakeError(400, "dns", `Could not resolve ${host}.`);
   }
+  // A successful resolver call with no addresses must not authorize egress.
+  // In particular, do not treat an empty list as "all addresses are public".
+  if (resolved.length === 0) {
+    throw new IntakeError(400, "dns", `Could not resolve ${host}.`);
+  }
   if (resolved.some((entry) => isPrivateAddress(entry.address))) {
     throw new IntakeError(403, "private", "That host resolves to a private address.");
   }
@@ -119,8 +138,8 @@ export async function assertPublicHost(target: URL): Promise<void> {
 
 /** Cheap synchronous screen for subresource requests during a render. */
 export function isObviouslyPrivateHost(host: string): boolean {
-  const lower = unbracketIPv6Host(host.toLowerCase());
-  if (lower === "localhost" || lower.endsWith(".localhost") || lower.endsWith(".internal")) {
+  const lower = normalizePolicyHost(host);
+  if (isLocalServiceHost(lower)) {
     return true;
   }
   return isIP(lower) ? isPrivateAddress(lower) : false;
@@ -136,13 +155,33 @@ export function isObviouslyPrivateHost(host: string): boolean {
  * requires network-level egress restrictions to prevent.
  */
 export async function isHostAllowedForEgress(host: string): Promise<boolean> {
-  const lower = unbracketIPv6Host(host.toLowerCase());
+  const lower = normalizePolicyHost(host);
   if (isObviouslyPrivateHost(lower)) return false;
   if (isIP(lower)) return !isPrivateAddress(lower);
 
   try {
     const resolved = await lookup(lower, { all: true });
     return resolved.length > 0 && !resolved.some((entry) => isPrivateAddress(entry.address));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Apply the same public-host and sensitive-site policy to browser navigations
+ * as direct URL intake. Chromium follows redirects itself, outside the manual
+ * fetch redirect loop, so the original URL check is not enough.
+ *
+ * Subresources keep the public-IP rule; applying the sensitive-site denylist to
+ * third-party scripts would break benign pages that reference those domains.
+ */
+export async function isBrowserRequestAllowed(target: URL, isMainNavigation: boolean): Promise<boolean> {
+  if (target.protocol !== "http:" && target.protocol !== "https:") return false;
+  // Userinfo must never be sent as browser subresource credentials either.
+  if (target.username || target.password) return false;
+  try {
+    if (isMainNavigation) await assertPublicHost(target);
+    return await isHostAllowedForEgress(target.hostname);
   } catch {
     return false;
   }

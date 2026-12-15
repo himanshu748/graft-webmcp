@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { lookup } from "node:dns/promises";
 import handler from "./fetch.js";
-import { assertPublicHost, IntakeError, isHostAllowedForEgress, isPrivateAddress, isObviouslyPrivateHost, readCapped } from "./_net.js";
+import { assertPublicHost, IntakeError, isBrowserRequestAllowed, isHostAllowedForEgress, isPrivateAddress, isObviouslyPrivateHost, readCapped } from "./_net.js";
 
 vi.mock("node:dns/promises", () => ({ lookup: vi.fn() }));
 vi.mock("./_render.js", () => ({ renderWithBrowser: vi.fn() }));
@@ -28,6 +28,26 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("untrusted URL and DNS boundaries", () => {
+  it("rejects mDNS and home-network special-use names before DNS or fetch", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    for (const host of [
+      "printer.local", "local", "device.home.arpa", "home.arpa",
+      "printer.LOCAL", "router.HOME.ARPA",
+    ]) {
+      await expect(assertPublicHost(new URL(`https://${host}/admin`)))
+        .rejects.toMatchObject({ status: 403, reason: "private" });
+      expect(isObviouslyPrivateHost(host)).toBe(true);
+      expect(await isHostAllowedForEgress(host)).toBe(false);
+    }
+    expect(lookup).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+    for (const host of ["locally.example", "home.arpa.example", "public.example"]) {
+      expect(isObviouslyPrivateHost(host)).toBe(false);
+      await expect(assertPublicHost(new URL(`https://${host}/`))).resolves.toBeUndefined();
+    }
+  });
+
   it("recognizes private, link-local and mapped IPv6 addresses", () => {
     for (const address of ["127.0.0.1", "10.1.2.3", "169.254.169.254", "172.16.0.1", "192.168.1.2", "::1", "fd00::1", "::ffff:127.0.0.1", "fe80::1", "fe90::1", "fea0::1", "febf::1", "fec0::1", "feff::1", "ff02::1", "ff0e::1", "2001:db8::1", "2001:0db8:1::a"]) {
       expect(isPrivateAddress(address), address).toBe(true);
@@ -51,6 +71,33 @@ describe("untrusted URL and DNS boundaries", () => {
     }
     for (const address of ["2606:4700:4700::1111", "2001:4860:4860::8888"]) {
       expect(isPrivateAddress(address), address).toBe(false);
+    }
+  });
+
+  it("rechecks top-level browser redirects against the sensitive-site intake policy", async () => {
+    for (const destination of [
+      "https://login.example.org/sso",
+      "https://paypal.com/checkout",
+      "https://mail.example.org/inbox",
+      "http://127.0.0.1/diagnostics",
+    ]) {
+      expect(await isBrowserRequestAllowed(new URL(destination), true), destination).toBe(false);
+    }
+    // Benign third-party subresources retain the IP rule, not the main-frame
+    // sensitive-site policy; many public pages legitimately use them.
+    expect(await isBrowserRequestAllowed(new URL("https://login.example.org/style.css"), false))
+      .toBe(true);
+    expect(await isBrowserRequestAllowed(new URL("https://public.example.org/page"), true))
+      .toBe(true);
+  });
+
+  it("blocks browser resource URLs with embedded credentials, even on public hosts", async () => {
+    for (const url of [
+      "https://agent:secret@public.example.org/resource",
+      "https://agent:secret@public.example.org/page",
+    ]) {
+      expect(await isBrowserRequestAllowed(new URL(url), false)).toBe(false);
+      expect(await isBrowserRequestAllowed(new URL(url), true)).toBe(false);
     }
   });
 
@@ -94,6 +141,12 @@ describe("untrusted URL and DNS boundaries", () => {
     expect(await isHostAllowedForEgress("changing.example")).toBe(true);
     expect(await isHostAllowedForEgress("changing.example")).toBe(false);
     expect(resolve).toHaveBeenCalledTimes(2);
+  });
+
+  it("rejects empty DNS answers before authorizing a fetch", async () => {
+    vi.mocked(lookup).mockResolvedValueOnce([] as never);
+    await expect(assertPublicHost(new URL("https://no-address.example/page")))
+      .rejects.toMatchObject({ status: 400, reason: "dns" });
   });
 
   it("fails closed for empty, mixed private and public, and failed DNS answers", async () => {
