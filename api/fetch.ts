@@ -152,6 +152,9 @@ export async function inlineStylesheets(html: string, base: URL): Promise<{ html
         let current = new URL(href);
         for (let hop = 0; hop <= 2; hop += 1) {
           await assertPublicHost(current);
+          // Stylesheet URLs and their redirects must obey their own robots policy,
+          // just as page redirects do; never fetch a disallowed asset.
+          await requireRobotsAccess(current);
           const response = await fetch(current, {
             redirect: "manual",
             headers: { "user-agent": UA },
@@ -223,7 +226,9 @@ export default async function handler(req: any, res: any) {
     }
 
     const contentType = response.headers.get("content-type") ?? "";
-    if (!/text\/html|application\/xhtml/i.test(contentType)) {
+    // Parse the MIME essence, not substrings in parameters or lookalike types.
+    const mediaType = contentType.split(";", 1)[0]?.trim().toLowerCase();
+    if (mediaType !== "text/html" && mediaType !== "application/xhtml+xml") {
       throw new IntakeError(
         415,
         "content-type",

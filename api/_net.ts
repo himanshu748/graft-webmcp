@@ -73,6 +73,14 @@ function normalizePolicyHost(host: string): string {
   return unbracketIPv6Host(host.toLowerCase()).replace(/\.$/, "");
 }
 
+/** Special-use names identify local services, not public web fetch targets. */
+function isLocalServiceHost(host: string): boolean {
+  return host === "localhost" || host.endsWith(".localhost") ||
+    host === "local" || host.endsWith(".local") ||
+    host === "home.arpa" || host.endsWith(".home.arpa") ||
+    host.endsWith(".internal");
+}
+
 /**
  * Server-side fetch is an SSRF surface, so every hop is validated rather than
  * only the URL the caller typed.
@@ -88,7 +96,7 @@ export async function assertPublicHost(target: URL): Promise<void> {
     throw new IntakeError(400, "credentials", "URLs containing embedded credentials are not supported.");
   }
   const host = normalizePolicyHost(target.hostname);
-  if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".internal")) {
+  if (isLocalServiceHost(host)) {
     throw new IntakeError(403, "private", "That host is not reachable from Graft.");
   }
   if (DENY_PATTERNS.some((pattern) => pattern.test(host))) {
@@ -111,6 +119,11 @@ export async function assertPublicHost(target: URL): Promise<void> {
   } catch {
     throw new IntakeError(400, "dns", `Could not resolve ${host}.`);
   }
+  // A successful resolver call with no addresses must not authorize egress.
+  // In particular, do not treat an empty list as "all addresses are public".
+  if (resolved.length === 0) {
+    throw new IntakeError(400, "dns", `Could not resolve ${host}.`);
+  }
   if (resolved.some((entry) => isPrivateAddress(entry.address))) {
     throw new IntakeError(403, "private", "That host resolves to a private address.");
   }
@@ -119,46 +132,52 @@ export async function assertPublicHost(target: URL): Promise<void> {
 /** Cheap synchronous screen for subresource requests during a render. */
 export function isObviouslyPrivateHost(host: string): boolean {
   const lower = normalizePolicyHost(host);
-  if (lower === "localhost" || lower.endsWith(".localhost") || lower.endsWith(".internal")) {
+  if (isLocalServiceHost(lower)) {
     return true;
   }
   return isIP(lower) ? isPrivateAddress(lower) : false;
 }
 
-const hostVerdictCache = new Map<string, boolean>();
-
 /**
- * `isObviouslyPrivateHost` only catches literal addresses. A public hostname
- * with a private A record walks straight past it, which is the standard way to
- * reach a cloud metadata endpoint. Egress decisions must resolve the name.
+ * A public DNS answer must not authorize later requests to the same hostname:
+ * it may resolve to a private address after a DNS change. In particular, do
+ * not reuse an allow verdict across intercepted browser subresource requests.
  *
- * Residual risk: Chromium resolves independently, so a DNS entry that answers
- * differently between our lookup and its own (rebinding) is not closed by this.
- * Closing that needs network-level egress control, which a serverless function
- * does not have.
+ * Residual risk: Chromium resolves independently after this check, so a DNS
+ * change between our lookup and its connection remains a TOCTOU risk that
+ * requires network-level egress restrictions to prevent.
  */
 export async function isHostAllowedForEgress(host: string): Promise<boolean> {
   const lower = normalizePolicyHost(host);
-  const cached = hostVerdictCache.get(lower);
-  if (cached !== undefined) return cached;
+  if (isObviouslyPrivateHost(lower)) return false;
+  if (isIP(lower)) return !isPrivateAddress(lower);
 
-  let allowed: boolean;
-  if (isObviouslyPrivateHost(lower)) {
-    allowed = false;
-  } else if (isIP(lower)) {
-    allowed = !isPrivateAddress(lower);
-  } else {
-    try {
-      const resolved = await lookup(lower, { all: true });
-      allowed = resolved.length > 0 && !resolved.some((entry) => isPrivateAddress(entry.address));
-    } catch {
-      allowed = false;
-    }
+  try {
+    const resolved = await lookup(lower, { all: true });
+    return resolved.length > 0 && !resolved.some((entry) => isPrivateAddress(entry.address));
+  } catch {
+    return false;
   }
+}
 
-  if (hostVerdictCache.size > 500) hostVerdictCache.clear();
-  hostVerdictCache.set(lower, allowed);
-  return allowed;
+/**
+ * Apply the same public-host and sensitive-site policy to browser navigations
+ * as direct URL intake. Chromium follows redirects itself, outside the manual
+ * fetch redirect loop, so the original URL check is not enough.
+ *
+ * Subresources keep the public-IP rule; applying the sensitive-site denylist to
+ * third-party scripts would break benign pages that reference those domains.
+ */
+export async function isBrowserRequestAllowed(target: URL, isMainNavigation: boolean): Promise<boolean> {
+  if (target.protocol !== "http:" && target.protocol !== "https:") return false;
+  // Userinfo must never be sent as browser subresource credentials either.
+  if (target.username || target.password) return false;
+  try {
+    if (isMainNavigation) await assertPublicHost(target);
+    return await isHostAllowedForEgress(target.hostname);
+  } catch {
+    return false;
+  }
 }
 
 /**
