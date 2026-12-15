@@ -67,6 +67,12 @@ function unbracketIPv6Host(host: string): string {
   return host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : host;
 }
 
+// An absolute DNS hostname may end with a root dot. Treat both spellings
+// identically for denylist, loopback, DNS resolution, and egress cache checks.
+function normalizePolicyHost(host: string): string {
+  return unbracketIPv6Host(host.toLowerCase()).replace(/\.$/, "");
+}
+
 /** Special-use names identify local services, not public web fetch targets. */
 function isLocalServiceHost(host: string): boolean {
   return host === "localhost" || host.endsWith(".localhost") ||
@@ -89,7 +95,7 @@ export async function assertPublicHost(target: URL): Promise<void> {
   if (target.username || target.password) {
     throw new IntakeError(400, "credentials", "URLs containing embedded credentials are not supported.");
   }
-  const host = unbracketIPv6Host(target.hostname.toLowerCase());
+  const host = normalizePolicyHost(target.hostname);
   if (isLocalServiceHost(host)) {
     throw new IntakeError(403, "private", "That host is not reachable from Graft.");
   }
@@ -125,7 +131,7 @@ export async function assertPublicHost(target: URL): Promise<void> {
 
 /** Cheap synchronous screen for subresource requests during a render. */
 export function isObviouslyPrivateHost(host: string): boolean {
-  const lower = unbracketIPv6Host(host.toLowerCase());
+  const lower = normalizePolicyHost(host);
   if (isLocalServiceHost(lower)) {
     return true;
   }
@@ -142,7 +148,7 @@ export function isObviouslyPrivateHost(host: string): boolean {
  * requires network-level egress restrictions to prevent.
  */
 export async function isHostAllowedForEgress(host: string): Promise<boolean> {
-  const lower = unbracketIPv6Host(host.toLowerCase());
+  const lower = normalizePolicyHost(host);
   if (isObviouslyPrivateHost(lower)) return false;
   if (isIP(lower)) return !isPrivateAddress(lower);
 
