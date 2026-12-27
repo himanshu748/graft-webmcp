@@ -606,9 +606,9 @@ export function App() {
     [addTimelineEntry],
   );
 
-  const compileSource = useCallback(async (source: ActiveSource) => {
-    const token = compileTokenRef.current + 1;
-    compileTokenRef.current = token;
+  const compileSource = useCallback(async (source: ActiveSource, token = ++compileTokenRef.current) => {
+    if (compileTokenRef.current !== token) return;
+    if (source.kind !== "live") setIntakeStatus("idle");
     setPhase("compiling");
     setCompileStage(0);
     setError(null);
@@ -638,6 +638,7 @@ export function App() {
         const previousRegistry = registryRef.current;
         registryRef.current = null;
         await previousRegistry?.dispose();
+        if (compileTokenRef.current !== token) return;
         setRegistration(EMPTY_REGISTRATION);
         setSnapshot(null);
         setTools([]);
@@ -685,12 +686,17 @@ export function App() {
       registryRef.current = null;
       await previousRegistry?.dispose();
       if (compileTokenRef.current !== token) return;
+      let registrationComplete = false;
       const registry = new WebMCPRegistry({
         root: sourceDocument,
         maxOutputChars: DEMO_OUTPUT_BUDGET,
         confirm: requestConfirmation,
         runLiveSearch: source.kind === "live" ? runLiveSearch : undefined,
-        onEvent: handleLifecycleEvent,
+        onEvent: (event) => {
+          if (registryRef.current === registry && (registrationComplete || compileTokenRef.current === token)) {
+            handleLifecycleEvent(event);
+          }
+        },
       });
       registryRef.current = registry;
       await registry.register(reviewedTools);
@@ -698,6 +704,7 @@ export function App() {
         await registry.dispose();
         return;
       }
+      registrationComplete = true;
       setRegistration(registry.report);
       setPhase("complete");
     } catch (caught) {
@@ -711,15 +718,18 @@ export function App() {
     async (rawUrl: string) => {
       const target = rawUrl.trim();
       if (!target) return;
+      const token = ++compileTokenRef.current;
       setIntakeStatus("loading");
       setIntakeFailure(null);
       setPhase("compiling");
       setCompileStage(0);
       try {
         const source = await fetchLiveSource(target);
+        if (compileTokenRef.current !== token) return;
         setUrlInput(source.sourceUrl);
-        await compileSource(source);
+        await compileSource(source, token);
       } catch (caught) {
+        if (compileTokenRef.current !== token) return;
         const failure: IntakeFailure =
           caught instanceof IntakeRequestError
             ? caught.failure
@@ -731,7 +741,7 @@ export function App() {
         setIntakeFailure(failure);
         setPhase("ready");
       } finally {
-        setIntakeStatus("idle");
+        if (compileTokenRef.current === token) setIntakeStatus("idle");
       }
     },
     [compileSource],
@@ -756,29 +766,32 @@ export function App() {
 
   // First paint compiles a real page, not a fixture. The fixture is the
   // fallback so the bench is never empty if the network is unavailable.
-  const bootedRef = useRef(false);
   useEffect(() => {
-    if (bootedRef.current) return;
-    bootedRef.current = true;
+    const token = ++compileTokenRef.current;
     const boot = async () => {
+      // The cleanup in Strict Mode can invalidate this effect before it fetches.
+      await Promise.resolve();
+      if (compileTokenRef.current !== token) return;
       const preset = livePresets[0];
-      if (!preset) return void compileSource(fixtureSource(selectedFixtureId));
+      if (!preset) return void compileSource(fixtureSource(initialFixture), token);
       try {
         const source = await fetchLiveSource(preset.url);
+        if (compileTokenRef.current !== token) return;
         setUrlInput(source.sourceUrl);
-        await compileSource(source);
+        await compileSource(source, token);
       } catch {
+        if (compileTokenRef.current !== token) return;
         setIntakeMode("fixture");
         setIntakeFailure({
           reason: "boot",
           message: "Live intake is unavailable right now.",
           detail: "Graft loaded an owned fixture instead. The compiler is identical.",
         });
-        await compileSource(fixtureSource(selectedFixtureId));
+        await compileSource(fixtureSource(initialFixture), token);
       }
     };
     void boot();
-  }, [compileSource, selectedFixtureId]);
+  }, [compileSource, initialFixture]);
 
   const settleControlState = useCallback(async () => {
     for (let attempt = 0; attempt < 40; attempt += 1) {
