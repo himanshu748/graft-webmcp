@@ -187,20 +187,20 @@ export function createSelector(element: Element): SelectorInfo {
   };
 }
 
-export function getAccessibleName(element: Element): string {
-  const ariaLabel = element.getAttribute("aria-label");
-  if (ariaLabel) return sanitizePageText(ariaLabel);
-
+function labelledByText(element: Element): string {
   const labelledBy = element.getAttribute("aria-labelledby");
-  if (labelledBy) {
-    const root = getOwnerDocument(element);
-    const label = labelledBy
-      .split(/\s+/)
-      .map((id) => root.getElementById(id)?.textContent)
-      .filter(Boolean)
-      .join(" ");
-    if (label) return sanitizePageText(label);
-  }
+  if (!labelledBy) return "";
+  const root = getOwnerDocument(element);
+  return labelledBy
+    .split(/\s+/)
+    .map((id) => root.getElementById(id)?.textContent)
+    .filter(Boolean)
+    .join(" ");
+}
+
+export function getAccessibleName(element: Element): string {
+  const ariaLabel = element.getAttribute("aria-label") || labelledByText(element);
+  if (ariaLabel) return sanitizePageText(ariaLabel);
 
   if (["INPUT", "TEXTAREA", "SELECT"].includes(element.tagName)) {
     const control = element as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
@@ -232,11 +232,9 @@ export interface SectionLabel {
  */
 export function describeSectionLabel(element: Element, fallback: string): SectionLabel {
   const semantic = (label: string): SectionLabel => ({ label, source: "semantic" });
-  const explicit = getAccessibleName(element);
-  if (element.hasAttribute("aria-label") && explicit) return semantic(explicit);
-
-  const labelledBy = element.getAttribute("aria-labelledby");
-  if (labelledBy && explicit) return semantic(explicit);
+  const explicit =
+    sanitizePageText(element.getAttribute("aria-label")) || sanitizePageText(labelledByText(element));
+  if (explicit) return semantic(explicit);
 
   const caption = element.querySelector(":scope > caption");
   if (caption?.textContent) return semantic(sanitizePageText(caption.textContent));
