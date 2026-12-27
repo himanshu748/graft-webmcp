@@ -142,12 +142,12 @@ describe("HTML adapter review overlay", { timeout: CLI_TEST_TIMEOUT_MS }, () => 
       ["list_device_controls", "rejected"],
       ["add_to_demo_cart", "held"],
     ]);
-    expect(adapter.graftManifest.provenance.reviewedToolSetFingerprint).toBe("g_j4nbks");
+    expect(adapter.graftManifest.provenance.reviewedToolSetFingerprint).toBe("g_l1vqqe");
     expect(adapter.graftManifest.provenance.exportedToolsSha256).toBe(
-      "d77e6cb06373b80d37955b4f5dffa032a527be38525bf8676e3692bbc387eb56",
+      "9af2f958bc43dd1caf8acdc6f5bfa48e89db404b57c511555a6619d78491e889",
     );
     expect(createHash("sha256").update(JSON.stringify(adapter.graftTools)).digest("hex")).toBe(
-      "d77e6cb06373b80d37955b4f5dffa032a527be38525bf8676e3692bbc387eb56",
+      "9af2f958bc43dd1caf8acdc6f5bfa48e89db404b57c511555a6619d78491e889",
     );
   });
 

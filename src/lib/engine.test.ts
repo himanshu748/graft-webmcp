@@ -483,6 +483,65 @@ describe("Graft compiler", () => {
   });
 });
 
+describe("live detail tools", () => {
+  it.each([
+    {
+      path: "/fixtures/catalog.html",
+      html: catalogHtml,
+      source: "[data-product-id='palm-relay']",
+      createRow: (row: Element, key: string) => {
+        row.removeAttribute("id");
+        row.setAttribute("data-product-id", key);
+      },
+      listName: "list_products",
+      detailName: "get_product",
+      field: "product_id",
+      existingRows: 6,
+    },
+    {
+      path: "/fixtures/data-table.html",
+      html: dataTableHtml,
+      source: "tbody tr",
+      createRow: (row: Element, key: string) => {
+        row.setAttribute("data-batch-id", key);
+        row.querySelector("th")!.textContent = key;
+      },
+      listName: "list_batches",
+      detailName: "get_batch",
+      field: "batch_id",
+      existingRows: 8,
+    },
+  ])("resolves a newly listed $field and refuses invalid or ambiguous identifiers", async (fixture) => {
+    const root = fixtureDocument(fixture.html, fixture.path);
+    const tools = deriveTools(root);
+    const list = tools.find((tool) => tool.name === fixture.listName)!;
+    const detail = tools.find((tool) => tool.name === fixture.detailName)!;
+    const source = root.querySelector(fixture.source)!;
+    const row = source.cloneNode(true) as Element;
+    fixture.createRow(row, "new-key");
+    source.parentElement!.append(row);
+
+    const listed = await executeTool(list, { offset: fixture.existingRows, limit: 1 }, { root });
+    const fields = (listed.data?.rows as Record<string, string>[]).find(
+      (candidate) => candidate[fixture.field] === "new-key",
+    );
+    expect(fields).toBeDefined();
+    const key = fields![fixture.field];
+    const args = { [fixture.field]: key };
+    await expect(executeTool(detail, args, { root })).resolves.toMatchObject({
+      ok: true,
+      data: { key, row: { [fixture.field]: key } },
+    });
+
+    await expect(executeTool(detail, { [fixture.field]: 3 }, { root })).rejects.toThrow("string");
+    await expect(executeTool(detail, { [fixture.field]: "" }, { root })).rejects.toThrow("at least 1");
+    await expect(executeTool(detail, { [fixture.field]: " " }, { root })).rejects.toThrow("non-empty");
+    await expect(executeTool(detail, { [fixture.field]: "missing" }, { root })).rejects.toThrow("No visible");
+    row.after(row.cloneNode(true));
+    await expect(executeTool(detail, args, { root })).rejects.toThrow("ambiguous");
+  });
+});
+
 describe("tool argument validation", () => {
   const setup = () => {
     const document = fixtureDocument(catalogHtml, "/fixtures/catalog.html");

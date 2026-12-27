@@ -379,9 +379,7 @@ function collectionDetailTool(collection: CollectionSnapshot): GraftTool | null 
           [keyField]: {
             type: "string",
             description: `Exact ${keyField} returned by the list tool.`,
-            enum: collection.rows
-              .map((row) => row.fields[keyField])
-              .filter((value): value is string => Boolean(value)),
+            minLength: 1,
           },
         },
         required: [keyField],
@@ -468,7 +466,7 @@ function tableDetailTool(table: TableSnapshot): GraftTool | null {
           [keyColumn.key]: {
             type: "string",
             description: `Exact ${keyColumn.label} shown in the table.`,
-            enum: values,
+            minLength: 1,
           },
         },
         required: [keyColumn.key],
