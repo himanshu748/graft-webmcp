@@ -97,6 +97,70 @@ describe("Graft compiler", () => {
     );
   });
 
+  it.each([
+    ['aria-labelledby="type"', "Books"],
+    ['aria-labelledby="new type"', "New Books"],
+    ['aria-labelledby="new missing type"', "New Books"],
+    ['aria-label="Staff picks" aria-labelledby="missing"', "Staff picks"],
+    ['aria-label="   " aria-labelledby="type"', "Books"],
+    ['aria-labelledby="missing"', "Library"],
+  ])("uses the correct region label for %s", (attributes, label) => {
+    const { snapshot, tools } = compileDocument(
+      fixtureDocument(
+        `<span id="type">Books</span><span id="new"> New </span>
+         <h2>Library</h2>
+         <ul ${attributes}><li>One</li><li>Two</li><li>Three</li></ul>`,
+        "/labels.html",
+      ),
+    );
+
+    expect(snapshot.collections[0]).toMatchObject({ label, labelSource: "semantic" });
+    const list = tools.find((tool) => tool.binding.kind === "collection");
+    expect(list?.confidenceReasons).toContain(`+20: Region is labelled “${label}”`);
+  });
+
+  it.each(["missing", "empty", "blank", "", "   "])(
+    "does not credit row text for unresolved aria-labelledby=%j",
+    (reference) => {
+      const { snapshot, tools } = compileDocument(
+        fixtureDocument(
+          `<span id="empty"></span><span id="blank">   </span>
+           <ul aria-labelledby="${reference}"><li>One</li><li>Two</li><li>Three</li></ul>`,
+          "/labels.html",
+        ),
+      );
+
+      expect(snapshot.collections[0]).toMatchObject({ label: "li", labelSource: "fallback" });
+      const list = tools.find((tool) => tool.binding.kind === "collection");
+      expect(list).toMatchObject({ name: "list_items", status: "held" });
+      expect(list?.confidenceReasons).toContain(
+        "-20: Repeated region carries no heading, caption or accessible name",
+      );
+      expect(list?.confidenceReasons).not.toContainEqual(
+        expect.stringContaining("Region is labelled"),
+      );
+    },
+  );
+
+  it("keeps caption and class evidence when region references are missing", () => {
+    const { snapshot, tools } = compileDocument(
+      fixtureDocument(
+        `<ul aria-labelledby="missing" class="books-list"><li>One</li><li>Two</li><li>Three</li></ul>
+         <table aria-labelledby="missing">
+           <caption>Loans</caption><tr><th>Title</th></tr><tr><td>Example</td></tr>
+         </table>`,
+        "/labels.html",
+      ),
+    );
+
+    expect(snapshot.collections[0]).toMatchObject({ label: "books", labelSource: "classes" });
+    expect(snapshot.tables[0]?.label).toBe("Loans");
+    const books = tools.find((tool) => tool.name === "list_books");
+    expect(books?.confidenceReasons).toContain(
+      "-20: Name came from the class attribute “books”, not from page semantics",
+    );
+  });
+
   it("compiles an explicit semantic section group into list and viewport tools", async () => {
     const document = fixtureDocument(
       `<!doctype html><html><head><title>Owner product</title></head><body>
