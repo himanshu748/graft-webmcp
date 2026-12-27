@@ -465,11 +465,13 @@ function collectionItemResult(
   const expected = normalizeWhitespace(args[tool.binding.keyField]);
   const keyField = tool.binding.keyField;
   if (!expected) throw new Error(`A non-empty ${tool.binding.keyField} is required.`);
-  const row = collectionRows(
+  const matches = collectionRows(
     { ...tool, binding: { kind: "collection", itemSelector: tool.binding.itemSelector } },
     root,
     target,
-  ).find((candidate) => candidate.fields[keyField] === expected);
+  ).filter((candidate) => candidate.fields[keyField] === expected);
+  if (matches.length > 1) throw new Error(`The ${keyField} “${expected}” is ambiguous across visible rows.`);
+  const [row] = matches;
   if (!row) throw new Error(`No visible row has ${keyField} “${expected}”.`);
   return contentResult(
     JSON.stringify(row.fields),
@@ -543,10 +545,12 @@ function tableItemResult(
   const expected = normalizeWhitespace(args[tool.binding.keyField]);
   const keyField = tool.binding.keyField;
   if (!expected) throw new Error(`A non-empty ${tool.binding.keyField} is required.`);
-  const row = tableRows(
+  const matches = tableRows(
     { ...tool, binding: { kind: "table", columns: tool.binding.columns } },
     target,
-  ).find((candidate) => candidate.fields[keyField] === expected);
+  ).filter((candidate) => candidate.fields[keyField] === expected);
+  if (matches.length > 1) throw new Error(`The ${keyField} “${expected}” is ambiguous across visible table rows.`);
+  const [row] = matches;
   if (!row) throw new Error(`No visible table row has ${keyField} “${expected}”.`);
   return contentResult(
     JSON.stringify(row.fields),
