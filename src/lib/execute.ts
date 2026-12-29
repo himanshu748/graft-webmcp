@@ -50,7 +50,6 @@ interface PaginatedRows {
   total: number;
   offset: number;
   limit: number;
-  remaining: number;
 }
 
 const DEFAULT_MAX_OUTPUT = 1_500;
@@ -76,7 +75,6 @@ function paginate(rows: SnapshotRow[], args: Record<string, unknown>): Paginated
     total: rows.length,
     offset,
     limit,
-    remaining: Math.max(0, rows.length - (offset + selected.length)),
   };
 }
 
@@ -172,15 +170,56 @@ export function truncateToolOutput(text: string, maxChars = DEFAULT_MAX_OUTPUT):
   return `${normalized.slice(0, Math.max(0, maxChars - marker.length)).trimEnd()}${marker}`;
 }
 
-function rowsText(label: string, page: PaginatedRows, maxChars: number): string {
-  const returned = page.rows.length;
-  const next = page.remaining
-    ? ` ${page.remaining} remain; continue at offset ${page.offset + returned}.`
-    : " No rows remain.";
-  return truncateToolOutput(
-    `${label}: returned ${returned} of ${page.total} total rows from offset ${page.offset}.${next}`,
-    maxChars,
-  );
+/** Keep continuation metadata tied to the rows actually serialized, not the
+ * requested page. The budget includes the final prose and metadata. */
+function paginatedContentResult(
+  label: string,
+  page: PaginatedRows,
+  maxChars: number,
+  extra: Record<string, JsonValue> = {},
+  supportsOffset = true,
+): ToolExecutionResult {
+  const fullRows = page.rows.map((row) => asJsonValue(row.fields));
+  const makeResult = (rows: JsonValue[], truncated: boolean): ToolExecutionResult => {
+    const returnedRows = rows.length;
+    const remaining = Math.max(0, page.total - page.offset - returnedRows);
+    const nextOffset = remaining > 0 ? page.offset + returnedRows : null;
+    const next = remaining === 0
+      ? " No rows remain."
+      : returnedRows === 0
+        ? " No rows fit; increase the output budget."
+        : supportsOffset
+          ? ` ${remaining} remain; continue at offset ${nextOffset}.`
+          : ` ${remaining} remain; narrow the filter or use a matching list tool.`;
+    return {
+      ok: true,
+      message: `${label}: returned ${returnedRows} of ${page.total} total rows from offset ${page.offset}.${next}`,
+      data: {
+        total: page.total,
+        ...extra,
+        rows,
+        offset: page.offset,
+        limit: page.limit,
+        returnedRows,
+        hasMore: remaining > 0,
+        ...(supportsOffset ? { nextOffset } : {}),
+        ...(truncated ? { truncated: true } : {}),
+      },
+    };
+  };
+  const fits = (result: ToolExecutionResult) => JSON.stringify(result).length <= maxChars;
+  const full = makeResult(fullRows, false);
+  if (fits(full)) return full;
+
+  // Compaction can omit fields and rows. Rebuild metadata after every omission.
+  const compactRows = fullRows.slice(0, 10).map(compactJsonValue);
+  for (;;) {
+    const compact = makeResult(compactRows, true);
+    if (fits(compact)) return compact;
+    if (compactRows.length === 0) break;
+    compactRows.pop();
+  }
+  return { ok: true, message: "Output budget too small to return pagination metadata. Increase the output budget or narrow the filter." };
 }
 
 function toolRoot(options: ExecuteToolOptions): ParentNode {
@@ -367,17 +406,7 @@ function sectionGroupResult(
   maxChars: number,
 ): ToolExecutionResult {
   const page = paginate(sectionGroupRows(tool, target), args);
-  return contentResult(
-    rowsText(tool.name, page, maxChars),
-    {
-      rows: page.rows.map((row) => row.fields),
-      total: page.total,
-      offset: page.offset,
-      limit: page.limit,
-      hasMore: page.remaining > 0,
-    },
-    maxChars,
-  );
+  return paginatedContentResult(tool.name, page, maxChars);
 }
 
 function showSectionResult(
@@ -439,17 +468,7 @@ function collectionResult(
   maxChars: number,
 ): ToolExecutionResult {
   const page = paginate(collectionRows(tool, root, target), args);
-  return contentResult(
-    rowsText(tool.name, page, maxChars),
-    {
-      rows: page.rows.map((row) => row.fields),
-      total: page.total,
-      offset: page.offset,
-      limit: page.limit,
-      hasMore: page.remaining > 0,
-    },
-    maxChars,
-  );
+  return paginatedContentResult(tool.name, page, maxChars);
 }
 
 function collectionItemResult(
@@ -518,17 +537,7 @@ function tableResult(
 ): ToolExecutionResult {
   const matchingRows = filterTableRows(tool, tableRows(tool, target), args);
   const page = paginate(matchingRows, args);
-  return contentResult(
-    rowsText(tool.name, page, maxChars),
-    {
-      rows: page.rows.map((row) => row.fields),
-      total: page.total,
-      offset: page.offset,
-      limit: page.limit,
-      hasMore: page.remaining > 0,
-    },
-    maxChars,
-  );
+  return paginatedContentResult(tool.name, page, maxChars);
 }
 
 function tableItemResult(
@@ -888,16 +897,12 @@ async function searchResult(
   });
   if (filtered) {
     const page = paginate(filtered.rows, args);
-    return contentResult(
-      rowsText(`Matched ${filtered.rows.length} of ${filtered.total} visible source rows`, page, maxChars),
-      {
-        arguments: applied,
-        rows: page.rows.map((row) => row.fields),
-        matched: filtered.rows.length,
-        total: filtered.total,
-        hasMore: page.remaining > 0,
-      },
+    return paginatedContentResult(
+      `Matched ${filtered.rows.length} of ${filtered.total} visible source rows`,
+      page,
       maxChars,
+      { arguments: asJsonValue(applied), matched: filtered.rows.length, total: filtered.total },
+      false, // Search contracts do not expose an offset argument.
     );
   }
   const resultText = normalizeWhitespace(searchResultRegion(root, form).textContent);
