@@ -393,6 +393,46 @@ describe("Graft compiler", () => {
     expect(result.data?.hasMore).toBe(true);
   });
 
+  it("reports and retrieves rows omitted by the output budget", async () => {
+    const document = fixtureDocument(catalogHtml, "/fixtures/catalog.html");
+    const tool = deriveTools(document).find((candidate) => candidate.name === "list_products")!;
+    const result = await executeTool(tool, { offset: 0, limit: 10 }, { root: document, maxOutputChars: 1500 });
+    const rows = result.data?.rows;
+    expect(Array.isArray(rows)).toBe(true);
+    const size = Array.isArray(rows) ? rows.length : 0;
+    expect(size).toBeGreaterThan(0);
+    expect(size).toBeLessThan(6);
+    expect(result.data).toMatchObject({ total: 6, returnedRows: size, nextOffset: size, hasMore: true, truncated: true });
+    expect(result.message).toContain(`returned ${size} of 6 total rows`);
+    expect(result.message).toContain(`continue at offset ${size}`);
+    expect(JSON.stringify(result).length).toBeLessThanOrEqual(1500);
+    const continued = await executeTool(tool, { offset: size, limit: 10 }, { root: document, maxOutputChars: 8000 });
+    expect(continued.data?.rows).toHaveLength(6 - size);
+    expect(JSON.stringify(continued.data?.rows)).toContain("cable-dock-8");
+    expect(continued.data?.hasMore).toBe(false);
+    expect(continued.data?.nextOffset).toBeNull();
+  });
+
+  it("retains correct continuation when compaction shortens a requested 25-row page", async () => {
+    const document = fixtureDocument(catalogHtml, "/fixtures/catalog.html");
+    const product = document.querySelector("article.product")!;
+    for (let i = 0; i < 19; i++) {
+      const clone = product.cloneNode(true) as Element;
+      clone.id = `extra-${i}`;
+      clone.setAttribute("data-product-id", clone.id);
+      product.parentElement!.append(clone);
+    }
+    const tool = deriveTools(document).find((candidate) => candidate.name === "list_products")!;
+    const result = await executeTool(tool, { offset: 0, limit: 25 }, { root: document, maxOutputChars: 4000 });
+    const rows = result.data?.rows;
+    const size = Array.isArray(rows) ? rows.length : 0;
+    expect(size).toBeGreaterThan(0);
+    expect(size).toBeLessThan(25);
+    expect(result.data).toMatchObject({ total: 25, returnedRows: size, nextOffset: size, hasMore: true });
+    expect(result.message).toContain(`returned ${size} of 25 total rows`);
+    expect(JSON.stringify(result).length).toBeLessThanOrEqual(4000);
+  });
+
   it("preserves the complete six-record demo proof within an explicit bound", async () => {
     const document = fixtureDocument(catalogHtml, "/fixtures/catalog.html");
     const tool = deriveTools(document).find((candidate) => candidate.name === "list_products");
@@ -421,7 +461,8 @@ describe("Graft compiler", () => {
       { query: "Palm", category: "all", in_stock: true },
       { root: document, settleQuietMs: 0 },
     );
-    expect(result).toMatchObject({ ok: true, data: { matched: 1, total: 6 } });
+    expect(result).toMatchObject({ ok: true, data: { matched: 1, total: 6, returnedRows: 1, hasMore: false } });
+    expect(result.data).not.toHaveProperty("nextOffset");
     expect(document.querySelectorAll("[role='listitem'][hidden]")).toHaveLength(5);
     expect(JSON.stringify(result.data?.rows)).toContain("Palm Relay");
     const listed = await executeTool(listTool as GraftTool, {}, { root: document });
