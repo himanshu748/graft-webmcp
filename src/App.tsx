@@ -498,6 +498,12 @@ export function App() {
   });
   const [controlToolNames, setControlToolNames] = useState<string[]>([]);
   const [editingToolId, setEditingToolId] = useState<string | null>(null);
+  const [editError, setEditError] = useState<{
+    field: "name" | "description";
+    message: string;
+  } | null>(null);
+  const editButtonRef = useRef<HTMLButtonElement>(null);
+  const previousEditingId = useRef<string | null>(null);
   const [draftToolName, setDraftToolName] = useState("");
   const [draftDescription, setDraftDescription] = useState("");
   const [verificationUrl, setVerificationUrl] = useState("");
@@ -881,6 +887,18 @@ export function App() {
     setEditingToolId(null);
   }, [selectedTool?.id]);
 
+  useEffect(() => {
+    // Leave focus on the candidate list if selecting another tool closed the editor.
+    if (!editingToolId && previousEditingId.current === selectedTool?.id) {
+      editButtonRef.current?.focus();
+    }
+    previousEditingId.current = editingToolId;
+  }, [editingToolId, selectedTool?.id]);
+
+  useEffect(() => {
+    if (editError) document.getElementById(`tool-${editError.field}-edit`)?.focus();
+  }, [editError]);
+
   const publishSelectedTool = useCallback(async () => {
     if (!selectedTool || selectedTool.status === "rejected") return;
     const nextStatus: GraftTool["status"] =
@@ -934,6 +952,7 @@ export function App() {
 
   const beginToolEdit = useCallback(() => {
     if (!selectedTool) return;
+    setEditError(null);
     setDraftToolName(selectedTool.name);
     setDraftDescription(selectedTool.description);
     setEditingToolId(selectedTool.id);
@@ -944,15 +963,18 @@ export function App() {
     const name = draftToolName.trim();
     const description = draftDescription.trim();
     if (!TOOL_NAME_PATTERN.test(name)) {
-      setError("Tool names must start with a letter and use up to 30 lowercase letters, numbers or underscores.");
+      setEditError({
+        field: "name",
+        message: "Tool names must start with a letter and use up to 30 lowercase letters, numbers or underscores.",
+      });
       return;
     }
     if (description.length < 20 || description.length > 500) {
-      setError("Tool descriptions must contain 20 to 500 characters.");
+      setEditError({ field: "description", message: "Tool descriptions must contain 20 to 500 characters." });
       return;
     }
     if (tools.some((tool) => tool.id !== selectedTool.id && tool.name === name)) {
-      setError(`Another candidate already uses ${name}.`);
+      setEditError({ field: "name", message: `Another candidate already uses ${name}.` });
       return;
     }
 
@@ -1843,6 +1865,7 @@ export function App() {
                             <button
                               type="button"
                               className="contract-edit-trigger"
+                              ref={editButtonRef}
                               onClick={beginToolEdit}
                               disabled={editingToolId === selectedTool.id}
                             >
@@ -1862,6 +1885,7 @@ export function App() {
                         {editingToolId === selectedTool.id ? (
                           <form
                             className="contract-edit-form"
+                            noValidate
                             onSubmit={(event) => {
                               event.preventDefault();
                               void saveToolEdit();
@@ -1870,20 +1894,37 @@ export function App() {
                             <label htmlFor="tool-name-edit">Tool name</label>
                             <input
                               id="tool-name-edit"
+                              autoFocus
+                              aria-invalid={editError?.field === "name" || undefined}
+                              aria-describedby={editError?.field === "name" ? "tool-name-error" : undefined}
                               value={draftToolName}
                               maxLength={30}
                               spellCheck={false}
-                              onChange={(event) => setDraftToolName(event.target.value)}
+                              onChange={(event) => {
+                                setDraftToolName(event.target.value);
+                                if (editError?.field === "name") setEditError(null);
+                              }}
                             />
+                            {editError?.field === "name" && (
+                              <small id="tool-name-error" role="alert">{editError.message}</small>
+                            )}
                             <label htmlFor="tool-description-edit">Description</label>
                             <textarea
                               id="tool-description-edit"
+                              aria-invalid={editError?.field === "description" || undefined}
+                              aria-describedby={editError?.field === "description" ? "tool-description-error" : undefined}
                               value={draftDescription}
                               minLength={20}
                               maxLength={500}
                               rows={4}
-                              onChange={(event) => setDraftDescription(event.target.value)}
+                              onChange={(event) => {
+                                setDraftDescription(event.target.value);
+                                if (editError?.field === "description") setEditError(null);
+                              }}
                             />
+                            {editError?.field === "description" && (
+                              <small id="tool-description-error" role="alert">{editError.message}</small>
+                            )}
                             <div className="contract-edit-actions">
                               <button
                                 type="button"
