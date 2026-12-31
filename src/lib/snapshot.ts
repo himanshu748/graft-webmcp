@@ -17,6 +17,8 @@ import {
 import type {
   ActionCandidateSnapshot,
   CollectionSnapshot,
+  DefinitionEntrySnapshot,
+  DefinitionListSnapshot,
   LocalActionSnapshot,
   PageSnapshot,
   SearchFormSnapshot,
@@ -40,6 +42,10 @@ const MAX_SECTION_TEXT_NODES = 800;
 const MAX_VISIBILITY_ANCESTOR_STEPS = 100;
 const MAX_TABLE_CELL_NODES = 800;
 const TABLE_BOUNDARY_TAGS = new Set(["TABLE", "CAPTION", "TR", "TD", "TH"]);
+const MAX_DEFINITION_LISTS = 8;
+const MAX_DEFINITION_ENTRIES = MAX_SNAPSHOT_ROWS;
+const MAX_DEFINITION_TERM_LENGTH = 180;
+const MAX_DEFINITION_VALUE_LENGTH = 500;
 
 interface CollectionCandidate {
   chrome: boolean;
@@ -79,6 +85,12 @@ function visibleDescendantText(element: Element, maxLength: number): string {
     if (node !== element && node.nextSibling) stack.push(node.nextSibling);
 
     if (node.nodeType === 3) {
+      if (
+        node.parentElement?.tagName === "DETAILS" &&
+        !node.parentElement.hasAttribute("open")
+      ) {
+        continue;
+      }
       parts.push(node.textContent ?? "");
       continue;
     }
@@ -87,7 +99,10 @@ function visibleDescendantText(element: Element, maxLength: number): string {
     if (
       !isElementVisible(child) ||
       child.hasAttribute("data-graft-ignore") ||
-      ["SCRIPT", "STYLE", "TEMPLATE", "NOSCRIPT", "SVG"].includes(child.tagName)
+      ["SCRIPT", "STYLE", "TEMPLATE", "NOSCRIPT", "SVG"].includes(child.tagName) ||
+      (child.parentElement?.tagName === "DETAILS" &&
+        !child.parentElement.hasAttribute("open") &&
+        child.tagName !== "SUMMARY")
     ) {
       continue;
     }
@@ -551,6 +566,178 @@ function snapshotTables(root: ParentNode): TableSnapshot[] {
   return tables.slice(0, 8);
 }
 
+interface RawDefinitionGroup {
+  terms: Element[];
+  definitions: Element[];
+}
+
+export interface ExtractedDefinitionList {
+  entries: DefinitionEntrySnapshot[];
+  hasDuplicateTerms: boolean;
+}
+
+export function normalizeDefinitionTermKey(term: string): string {
+  return normalizeWhitespace(term)
+    .replace(/:+$/, "")
+    .trim()
+    .toLowerCase();
+}
+
+function isVisibleInDocument(element: Element): boolean {
+  let current: Element | null = element;
+  let child: Element | null = null;
+  for (let steps = 0; current && steps < MAX_VISIBILITY_ANCESTOR_STEPS; steps += 1) {
+    if (!isElementVisible(current) || current.hasAttribute("data-graft-ignore")) return false;
+    if (
+      child &&
+      current.tagName === "DETAILS" &&
+      !current.hasAttribute("open") &&
+      child.tagName !== "SUMMARY"
+    ) {
+      return false;
+    }
+    child = current;
+    current = current.parentElement;
+  }
+  return current === null;
+}
+
+function hasNonWhitespaceDirectText(element: Element): boolean {
+  for (const node of element.childNodes) {
+    if (node.nodeType === 3 && /\S/.test(node.textContent ?? "")) return true;
+  }
+  return false;
+}
+
+function parseDefinitionGroups(elements: Element[]): RawDefinitionGroup[] | null {
+  if (elements.length === 0) return null;
+  const groups: RawDefinitionGroup[] = [];
+  let currentTerms: Element[] = [];
+  let currentDefinitions: Element[] = [];
+
+  for (const child of elements) {
+    if (child.tagName === "DT") {
+      if (currentDefinitions.length > 0) {
+        groups.push({ terms: currentTerms, definitions: currentDefinitions });
+        currentTerms = [];
+        currentDefinitions = [];
+      }
+      currentTerms.push(child);
+      continue;
+    }
+    if (child.tagName === "DD") {
+      if (currentTerms.length === 0) return null;
+      currentDefinitions.push(child);
+      continue;
+    }
+    return null;
+  }
+
+  if (currentTerms.length === 0 || currentDefinitions.length === 0) return null;
+  groups.push({ terms: currentTerms, definitions: currentDefinitions });
+  return groups;
+}
+
+export function extractDefinitionListEntries(
+  dl: HTMLDListElement,
+  maxEntries = MAX_DEFINITION_ENTRIES,
+): ExtractedDefinitionList | null {
+  if (!isVisibleInDocument(dl)) return null;
+  if (dl.closest("form") || dl.querySelector("input, select, textarea")) return null;
+  if (hasNonWhitespaceDirectText(dl)) return null;
+
+  const children = elementChildren(dl);
+  if (children.length === 0) return null;
+
+  const rawGroups: RawDefinitionGroup[] = [];
+  const hasDiv = children.some((child) => child.tagName === "DIV");
+  const hasDirectTermOrDef = children.some(
+    (child) => child.tagName === "DT" || child.tagName === "DD",
+  );
+  if (hasDiv && hasDirectTermOrDef) return null;
+
+  if (hasDiv) {
+    for (const child of children) {
+      if (child.tagName !== "DIV") return null;
+      if (!isElementVisible(child) || child.hasAttribute("data-graft-ignore")) continue;
+      if (hasNonWhitespaceDirectText(child)) return null;
+      const parsed = parseDefinitionGroups(elementChildren(child));
+      if (!parsed) return null;
+      rawGroups.push(...parsed);
+    }
+  } else {
+    const parsed = parseDefinitionGroups(children);
+    if (!parsed) return null;
+    rawGroups.push(...parsed);
+  }
+
+  const entries: DefinitionEntrySnapshot[] = [];
+  const seenKeys = new Set<string>();
+  let hasDuplicateTerms = false;
+
+  for (const group of rawGroups) {
+    if (entries.length >= maxEntries) break;
+    const visibleTerms = group.terms.filter(
+      (term) => isElementVisible(term) && !term.hasAttribute("data-graft-ignore"),
+    );
+    const visibleDefinitions = group.definitions.filter(
+      (definition) =>
+        isElementVisible(definition) && !definition.hasAttribute("data-graft-ignore"),
+    );
+    if (visibleTerms.length === 0 || visibleDefinitions.length === 0) continue;
+
+    const definitionTexts: string[] = [];
+    for (const definition of visibleDefinitions) {
+      const text = visibleDescendantText(definition, MAX_DEFINITION_VALUE_LENGTH);
+      if (!text) return null;
+      definitionTexts.push(text);
+    }
+
+    for (const termElement of visibleTerms) {
+      if (entries.length >= maxEntries) break;
+      const termText = visibleDescendantText(termElement, MAX_DEFINITION_TERM_LENGTH);
+      const key = normalizeDefinitionTermKey(termText);
+      if (!termText || !key) return null;
+      if (seenKeys.has(key)) hasDuplicateTerms = true;
+      else seenKeys.add(key);
+      entries.push({ term: termText, definitions: [...definitionTexts] });
+    }
+  }
+
+  return { entries, hasDuplicateTerms };
+}
+
+function snapshotDefinitionLists(root: ParentNode): DefinitionListSnapshot[] {
+  const lists: DefinitionListSnapshot[] = [];
+  for (const element of root.querySelectorAll("dl")) {
+    if (lists.length >= MAX_DEFINITION_LISTS) break;
+    if (
+      !isElementVisible(element) ||
+      isGraftIgnored(element) ||
+      isChrome(element) ||
+      isInsideDeclaredSection(element) ||
+      element.closest("table, li, [role='listitem']") ||
+      element.parentElement?.closest("dl")
+    ) {
+      continue;
+    }
+    const extracted = extractDefinitionListEntries(element as HTMLDListElement);
+    if (!extracted || extracted.entries.length < 2) continue;
+    const selectorInfo = createSelector(element);
+    const described = describeSectionLabel(element, "definitions");
+    lists.push({
+      id: stableId("definition-list", selectorInfo.selector),
+      label: described.label,
+      labelSource: described.source,
+      selector: selectorInfo.selector,
+      entries: extracted.entries,
+      selectorStable: selectorInfo.stable,
+      hasDuplicateTerms: extracted.hasDuplicateTerms,
+    });
+  }
+  return lists;
+}
+
 function isSearchInput(input: HTMLInputElement): boolean {
   if (input.type === "search" || input.getAttribute("role") === "searchbox") return true;
   const signal = [
@@ -790,6 +977,7 @@ export function deriveSnapshot(root: ParentNode = document): PageSnapshot {
     sectionGroups: snapshotSectionGroups(root),
     collections: snapshotCollections(root),
     tables: snapshotTables(root),
+    definitionLists: snapshotDefinitionLists(root),
     searchForms: snapshotSearchForms(root),
     localActions: snapshotLocalActions(root),
     actionCandidates: snapshotActionCandidates(root),
@@ -831,6 +1019,11 @@ export function tableNoun(table: TableSnapshot): string {
   return isStructuralNoun(fromLabel) ? "rows" : fromLabel;
 }
 
+export function definitionListNoun(list: DefinitionListSnapshot): string {
+  const fromLabel = nounFromLabel(list.label, "definitions");
+  return isStructuralNoun(fromLabel) ? "definitions" : fromLabel;
+}
+
 export function searchNoun(form: SearchFormSnapshot): string {
   return nounFromLabel(form.label.replace(/catalogue/gi, "catalog"), "site");
 }
@@ -845,6 +1038,9 @@ export function snapshotFingerprint(snapshot: PageSnapshot): string {
       .join("|"),
     snapshot.collections.map((collection) => `${collection.selector}:${collection.count}`).join("|"),
     snapshot.tables.map((table) => `${table.selector}:${table.rows.length}`).join("|"),
+    snapshot.definitionLists
+      .map((list) => `${list.selector}:${list.entries.length}`)
+      .join("|"),
     snapshot.searchForms
       .map((form) => `${form.selector}:${form.fields.map((field) => field.key).join(",")}`)
       .join("|"),

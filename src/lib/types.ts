@@ -22,7 +22,7 @@ export interface JsonSchema {
   additionalProperties?: boolean | JsonSchema;
 }
 
-export type GraftRecipe = "R1" | "R3" | "R4" | "R6" | "R7" | "R8" | "R9";
+export type GraftRecipe = "R1" | "R3" | "R4" | "R5" | "R6" | "R7" | "R8" | "R9";
 
 export type GraftAction =
   | "fill_submit"
@@ -88,6 +88,21 @@ export interface TableSnapshot {
   selectorStable: boolean;
 }
 
+export interface DefinitionEntrySnapshot {
+  term: string;
+  definitions: string[];
+}
+
+export interface DefinitionListSnapshot {
+  id: string;
+  label: string;
+  labelSource: "semantic" | "classes" | "fallback";
+  selector: string;
+  entries: DefinitionEntrySnapshot[];
+  selectorStable: boolean;
+  hasDuplicateTerms: boolean;
+}
+
 export interface SearchFormSnapshot {
   id: string;
   label: string;
@@ -134,6 +149,7 @@ export interface PageSnapshot {
   sectionGroups: SectionGroupSnapshot[];
   collections: CollectionSnapshot[];
   tables: TableSnapshot[];
+  definitionLists: DefinitionListSnapshot[];
   searchForms: SearchFormSnapshot[];
   localActions: LocalActionSnapshot[];
   actionCandidates: ActionCandidateSnapshot[];
@@ -160,6 +176,7 @@ export type ToolBinding =
       columns: TableColumnSnapshot[];
     }
   | { kind: "table_item"; columns: TableColumnSnapshot[]; keyField: string }
+  | { kind: "definition_list" }
   | {
       kind: "search";
       inputSelector: string;

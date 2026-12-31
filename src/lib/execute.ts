@@ -10,7 +10,13 @@ import {
   sanitizePageText,
   throwIfAborted,
 } from "./dom-utils";
-import { deriveSnapshot, extractTableRowFields, snapshotElementRow } from "./snapshot";
+import {
+  deriveSnapshot,
+  extractDefinitionListEntries,
+  extractTableRowFields,
+  normalizeDefinitionTermKey,
+  snapshotElementRow,
+} from "./snapshot";
 import { validateToolArguments } from "./validation";
 import type {
   LiveSearchRequest,
@@ -45,8 +51,12 @@ export interface DomSettleOptions {
   timeoutMs?: number;
 }
 
-interface PaginatedRows {
-  rows: SnapshotRow[];
+interface PaginatedRowLike {
+  fields: Readonly<Record<string, JsonValue>>;
+}
+
+interface PaginatedRows<T extends PaginatedRowLike = SnapshotRow> {
+  rows: T[];
   total: number;
   offset: number;
   limit: number;
@@ -66,7 +76,10 @@ function numberArgument(
   return Math.max(minimum, Math.min(maximum, Math.trunc(number)));
 }
 
-function paginate(rows: SnapshotRow[], args: Record<string, unknown>): PaginatedRows {
+function paginate<T extends PaginatedRowLike>(
+  rows: T[],
+  args: Record<string, unknown>,
+): PaginatedRows<T> {
   const offset = numberArgument(args.offset, 0, 0, Math.max(0, rows.length));
   const limit = numberArgument(args.limit, 10, 1, 25);
   const selected = rows.slice(offset, offset + limit);
@@ -174,7 +187,7 @@ export function truncateToolOutput(text: string, maxChars = DEFAULT_MAX_OUTPUT):
  * requested page. The budget includes the final prose and metadata. */
 function paginatedContentResult(
   label: string,
-  page: PaginatedRows,
+  page: PaginatedRows<PaginatedRowLike>,
   maxChars: number,
   extra: Record<string, JsonValue> = {},
   supportsOffset = true,
@@ -554,6 +567,75 @@ function tableItemResult(
     { row: row.fields, key: expected },
     maxChars,
   );
+}
+
+function definitionListResult(
+  tool: GraftTool,
+  args: Record<string, unknown>,
+  target: Element,
+  maxChars: number,
+): ToolExecutionResult {
+  if (tool.binding.kind !== "definition_list" || target.tagName !== "DL") {
+    throw new Error(
+      `Tool “${tool.name}” is stale: its selector no longer resolves to a definition list.`,
+    );
+  }
+  const extracted = extractDefinitionListEntries(target as HTMLDListElement);
+  if (!extracted) {
+    throw new Error(
+      `Tool “${tool.name}” is stale: its definition list is hidden or no longer well formed.`,
+    );
+  }
+
+  const allRows = extracted.entries.map((entry) => {
+    const fields: Record<string, JsonValue> = {
+      term: entry.term,
+      definitions: entry.definitions,
+    };
+    return { term: entry.term, fields };
+  });
+
+  if (args.term === undefined) {
+    const page = paginate(allRows, args);
+    return paginatedContentResult(tool.name, page, maxChars);
+  }
+
+  const requestedTerm = normalizeWhitespace(args.term);
+  const requestedKey = normalizeDefinitionTermKey(requestedTerm);
+  const matches = requestedKey
+    ? allRows.filter((row) => normalizeDefinitionTermKey(row.term) === requestedKey)
+    : [];
+
+  if (matches.length === 0) {
+    const limit = numberArgument(args.limit, 10, 1, 25);
+    return contentResult(
+      `${tool.name}: no visible entry matched term “${requestedTerm || "(empty)"}”.`,
+      {
+        term: requestedTerm,
+        found: false,
+        duplicate: false,
+        total: 0,
+        rows: [],
+        offset: 0,
+        limit,
+        returnedRows: 0,
+        hasMore: false,
+        nextOffset: null,
+      },
+      maxChars,
+    );
+  }
+
+  const duplicate = matches.length > 1;
+  const page = paginate(matches, args);
+  const label = duplicate
+    ? `${tool.name} (term “${requestedTerm}”, ${matches.length} duplicate entries)`
+    : `${tool.name} (term “${requestedTerm}”)`;
+  return paginatedContentResult(label, page, maxChars, {
+    term: requestedTerm,
+    found: true,
+    duplicate,
+  });
 }
 
 function setNativeValue(
@@ -1000,6 +1082,8 @@ export async function executeTool(
       return tableResult(tool, args, target as Element, maxChars);
     case "table_item":
       return tableItemResult(tool, args, target as Element, maxChars);
+    case "definition_list":
+      return definitionListResult(tool, args, target as Element, maxChars);
     case "search":
       return searchResult(tool, args, root, target as Element, options, maxChars);
     case "action_candidate":

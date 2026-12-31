@@ -249,7 +249,7 @@ export function describeSectionLabel(element: Element, fallback: string): Sectio
     if (/^H[1-6]$/.test(previous.tagName) && previous.textContent) {
       return semantic(sanitizePageText(previous.textContent));
     }
-    if (previous.matches("section, article, main, nav, table, ul, ol")) break;
+    if (previous.matches("section, article, main, nav, table, ul, ol, dl")) break;
     previous = previous.previousElementSibling;
   }
 
@@ -272,7 +272,7 @@ export function findSectionLabel(element: Element, fallback: string): string {
  * tells an agent nothing, so the noun is rejected rather than shipped.
  */
 const STRUCTURAL_NOUNS = new Set([
-  "li", "lis", "ul", "ol", "div", "divs", "span", "spans", "col", "cols", "row", "rows",
+  "li", "lis", "ul", "ol", "dl", "dls", "div", "divs", "span", "spans", "col", "cols", "row", "rows",
   "cell", "cells", "gap", "gaps", "center", "centers", "inner", "inners", "outer", "outers",
   "wrapper", "wrappers", "container", "containers", "box", "boxes", "block", "blocks",
   "grid", "grids", "flex", "item", "items", "content", "contents", "element", "elements",
@@ -337,7 +337,10 @@ export function visibleText(element: Element, maxLength = 500): string {
 export function isElementVisible(element: Element): boolean {
   if (element.hasAttribute("hidden") || element.getAttribute("aria-hidden") === "true") return false;
   const view = getOwnerDocument(element).defaultView;
-  if (!view) return true;
+  if (!view) {
+    const inlineStyle = (element as HTMLElement).style;
+    return inlineStyle?.display !== "none" && inlineStyle?.visibility !== "hidden";
+  }
   const style = view.getComputedStyle(element);
   return style.display !== "none" && style.visibility !== "hidden";
 }
