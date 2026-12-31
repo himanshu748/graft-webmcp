@@ -1,9 +1,9 @@
 /**
  * Test-only shared WebMCP ModelContext helper and opt-in dev-only local polyfill.
  *
- * This module is intentionally excluded from the app runtime and exported adapter
- * bundles. Use `createLocalModelContext()` in unit tests or `installLocalModelContext()`
- * when an explicit, opt-in local polyfill with cleanup is needed during development.
+ * Excluded from the app runtime and exported adapter bundles. Use
+ * `createLocalModelContext()` in tests or `installLocalModelContext()` for an
+ * explicit dev-only local polyfill with cleanup.
  */
 import type {
   ModelContextLike,
@@ -26,13 +26,9 @@ export type ModelContextDocumentHost =
 export type ToolExecutionTarget = string | Pick<ModelContextToolDescriptor, "name">;
 
 export interface InstallLocalModelContextOptions {
-  /** Surface to attach to when no native modelContext exists. Defaults to `"document"`. */
   target?: ModelContextInstallTarget;
-  /** Explicit document host. Defaults to global `document` when no host is supplied. */
   document?: ModelContextDocumentHost;
-  /** Explicit navigator host. Defaults to `document.defaultView.navigator` or global `navigator`. */
   navigator?: ModelContextNavigatorHost;
-  /** Optional LocalModelContext instance to install if no native context is present. */
   modelContext?: LocalModelContext;
 }
 
@@ -51,166 +47,116 @@ export type LocalModelContextInstallation =
     };
 
 interface RegisteredToolEntry {
+  readonly name: string;
   readonly descriptor: ModelContextToolDescriptor;
   readonly signal?: AbortSignal;
   onAbort?: () => void;
 }
 
-function isAbortError(value: unknown): value is Error {
-  return Boolean(
-    value &&
-      typeof value === "object" &&
-      "name" in value &&
-      (value as { name: unknown }).name === "AbortError",
-  );
-}
-
 function createAbortError(signal: AbortSignal): Error {
-  if (isAbortError(signal.reason)) return signal.reason;
+  const { reason } = signal;
+  if (reason && typeof reason === "object" && "name" in reason && reason.name === "AbortError") {
+    return reason as Error;
+  }
   const message =
-    typeof signal.reason === "string" && signal.reason.length > 0
-      ? signal.reason
-      : signal.reason instanceof Error && signal.reason.message.length > 0
-        ? signal.reason.message
+    typeof reason === "string" && reason.length > 0
+      ? reason
+      : reason instanceof Error && reason.message.length > 0
+        ? reason.message
         : "The operation was aborted.";
   return new DOMException(message, "AbortError");
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
+function cloneDescriptor(
+  descriptor: ModelContextToolDescriptor,
+  name = descriptor.name,
+): ModelContextToolDescriptor {
+  const clone: ModelContextToolDescriptor = {
+    name,
+    description: descriptor.description,
+    inputSchema: descriptor.inputSchema
+      ? structuredClone(descriptor.inputSchema)
+      : descriptor.inputSchema,
+    execute: descriptor.execute,
+  };
+  if (descriptor.annotations !== undefined) {
+    clone.annotations = { ...descriptor.annotations };
+  }
+  return clone;
 }
 
 function parseToolArguments(
   args: Record<string, unknown> | string | undefined,
 ): Record<string, unknown> {
   if (args === undefined) return {};
-  if (typeof args === "string") {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(args);
-    } catch (error) {
-      const detail = error instanceof Error ? error.message : String(error);
-      throw new TypeError(`Tool arguments must be valid JSON: ${detail}`);
-    }
-    if (!isRecord(parsed)) {
-      throw new TypeError("Tool arguments JSON must decode to an object.");
-    }
-    return parsed;
-  }
-  if (!isRecord(args)) {
+  const value: unknown = typeof args === "string" ? JSON.parse(args) : args;
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
     throw new TypeError("Tool arguments must be a plain object or JSON object string.");
   }
-  return args;
+  return value as Record<string, unknown>;
 }
 
-function combineExecutionSignals(signals: Array<AbortSignal | undefined>): {
-  signal: AbortSignal | undefined;
-  cleanup: () => void;
-} {
-  const active = signals.filter((signal): signal is AbortSignal => Boolean(signal));
-  if (active.length === 0) return { signal: undefined, cleanup: () => {} };
-  if (active.length === 1) return { signal: active[0], cleanup: () => {} };
-  if (typeof AbortSignal.any === "function") {
-    return { signal: AbortSignal.any(active), cleanup: () => {} };
-  }
-
-  const controller = new AbortController();
-  const detach: Array<() => void> = [];
-  const cleanup = () => {
-    for (const remove of detach) remove();
-    detach.length = 0;
-  };
-  for (const source of active) {
-    if (source.aborted) {
-      controller.abort(source.reason);
-      cleanup();
-      return { signal: controller.signal, cleanup: () => {} };
-    }
-    const onAbort = () => {
-      cleanup();
-      if (!controller.signal.aborted) controller.abort(source.reason);
-    };
-    source.addEventListener("abort", onAbort, { once: true });
-    detach.push(() => source.removeEventListener("abort", onAbort));
-  }
-  return { signal: controller.signal, cleanup };
+function combineSignals(
+  base: AbortSignal,
+  ...extras: Array<AbortSignal | undefined>
+): AbortSignal {
+  const active = [base, ...extras.filter((signal): signal is AbortSignal => Boolean(signal))];
+  return active.length === 1 ? base : AbortSignal.any(active);
 }
 
-function awaitWithAbort<T>(
-  run: () => Promise<T>,
-  signal: AbortSignal | undefined,
-): Promise<T> {
-  if (!signal) return run();
+function awaitWithAbort<T>(run: () => Promise<T>, signal: AbortSignal): Promise<T> {
   if (signal.aborted) return Promise.reject(createAbortError(signal));
 
   return new Promise<T>((resolve, reject) => {
     let settled = false;
-    const onAbort = () => {
+    const finish = (settle: () => void): void => {
       if (settled) return;
       settled = true;
-      reject(createAbortError(signal));
+      signal.removeEventListener("abort", onAbort);
+      settle();
     };
+    const onAbort = (): void => finish(() => reject(createAbortError(signal)));
 
     let pending: Promise<T>;
     try {
       pending = run();
     } catch (error) {
-      settled = true;
-      reject(error);
+      finish(() => reject(error));
       return;
     }
 
     if (signal.aborted) {
-      settled = true;
       pending.catch(() => undefined);
-      reject(createAbortError(signal));
+      onAbort();
       return;
     }
 
     signal.addEventListener("abort", onAbort, { once: true });
     pending.then(
-      (value) => {
-        signal.removeEventListener("abort", onAbort);
-        if (settled) return;
-        settled = true;
-        resolve(value);
-      },
-      (error) => {
-        signal.removeEventListener("abort", onAbort);
-        if (settled) return;
-        settled = true;
-        reject(error);
-      },
+      (value) => finish(() => resolve(value)),
+      (error) => finish(() => reject(error)),
     );
   });
 }
 
-function globalDocument(): Document | undefined {
-  return typeof document === "undefined" ? undefined : document;
-}
-
-function globalNavigator(): Navigator | undefined {
-  return typeof navigator === "undefined" ? undefined : navigator;
-}
-
 function readModelContext(host: object | undefined | null): ModelContextLike | undefined {
-  if (!host) return undefined;
-  return (host as { modelContext?: ModelContextLike }).modelContext;
+  return host ? (host as { modelContext?: ModelContextLike }).modelContext : undefined;
 }
 
 export class LocalModelContext extends EventTarget implements ModelContextLike {
   private readonly entries = new Map<string, RegisteredToolEntry>();
-  private readonly toolDescriptors = new Map<string, ModelContextToolDescriptor>();
   private readonly signals: AbortSignal[] = [];
   private readonly disposalController = new AbortController();
   private isDisposed = false;
 
   get descriptors(): ReadonlyMap<string, ModelContextToolDescriptor> {
-    return this.toolDescriptors;
+    return new Map(
+      [...this.entries].map(([name, entry]) => [name, cloneDescriptor(entry.descriptor, entry.name)]),
+    );
   }
 
   get registrationSignals(): readonly AbortSignal[] {
-    return this.signals;
+    return [...this.signals];
   }
 
   get disposed(): boolean {
@@ -222,10 +168,7 @@ export class LocalModelContext extends EventTarget implements ModelContextLike {
     options?: { signal?: AbortSignal },
   ): Promise<void> {
     if (this.isDisposed) {
-      throw new DOMException(
-        "Cannot register a tool on a disposed ModelContext.",
-        "InvalidStateError",
-      );
+      throw new DOMException("Cannot register a tool on a disposed ModelContext.", "InvalidStateError");
     }
     if (!descriptor || typeof descriptor.name !== "string" || descriptor.name.trim().length === 0) {
       throw new TypeError("Tool descriptor must include a non-empty string name.");
@@ -235,50 +178,45 @@ export class LocalModelContext extends EventTarget implements ModelContextLike {
     }
 
     const signal = options?.signal;
-    if (signal?.aborted) {
-      throw createAbortError(signal);
-    }
-    if (this.entries.has(descriptor.name)) {
-      throw new DOMException(
-        `Tool "${descriptor.name}" is already registered.`,
-        "InvalidStateError",
-      );
+    if (signal?.aborted) throw createAbortError(signal);
+
+    const name = descriptor.name;
+    if (this.entries.has(name)) {
+      throw new DOMException(`Tool "${name}" is already registered.`, "InvalidStateError");
     }
 
-    const stored: ModelContextToolDescriptor = { ...descriptor };
-    const entry: RegisteredToolEntry = { descriptor: stored, signal };
-    this.entries.set(stored.name, entry);
-    this.toolDescriptors.set(stored.name, stored);
+    const entry: RegisteredToolEntry = {
+      name,
+      descriptor: cloneDescriptor(descriptor, name),
+      signal,
+    };
+    this.entries.set(name, entry);
 
     if (signal) {
-      const onAbort = () => {
-        if (this.entries.get(stored.name) !== entry) return;
-        this.entries.delete(stored.name);
-        this.toolDescriptors.delete(stored.name);
-        this.dispatchToolChange();
+      const onAbort = (): void => {
+        if (this.entries.get(entry.name) !== entry) return;
+        this.entries.delete(entry.name);
+        this.dispatchEvent(new Event("toolchange"));
       };
       entry.onAbort = onAbort;
       this.signals.push(signal);
       signal.addEventListener("abort", onAbort, { once: true });
     }
 
-    this.dispatchToolChange();
+    this.dispatchEvent(new Event("toolchange"));
   }
 
   async unregisterTool(name: string): Promise<void> {
     if (this.isDisposed) return;
     const entry = this.entries.get(name);
     if (!entry) return;
-    if (entry.signal && entry.onAbort) {
-      entry.signal.removeEventListener("abort", entry.onAbort);
-    }
+    this.detach(entry);
     this.entries.delete(name);
-    this.toolDescriptors.delete(name);
-    this.dispatchToolChange();
+    this.dispatchEvent(new Event("toolchange"));
   }
 
   async getTools(): Promise<ModelContextToolDescriptor[]> {
-    return [...this.toolDescriptors.values()];
+    return [...this.entries.values()].map((entry) => cloneDescriptor(entry.descriptor, entry.name));
   }
 
   async executeTool(
@@ -287,10 +225,7 @@ export class LocalModelContext extends EventTarget implements ModelContextLike {
     context?: ToolExecutionContext,
   ): Promise<ToolContentResult> {
     if (this.isDisposed) {
-      throw new DOMException(
-        "Cannot execute a tool on a disposed ModelContext.",
-        "InvalidStateError",
-      );
+      throw new DOMException("Cannot execute a tool on a disposed ModelContext.", "InvalidStateError");
     }
     const name = typeof nameOrTool === "string" ? nameOrTool : nameOrTool?.name;
     if (typeof name !== "string" || name.trim().length === 0) {
@@ -302,46 +237,29 @@ export class LocalModelContext extends EventTarget implements ModelContextLike {
     }
 
     const parsedArgs = parseToolArguments(args);
-    if (context?.signal?.aborted) {
-      throw createAbortError(context.signal);
-    }
+    if (context?.signal?.aborted) throw createAbortError(context.signal);
 
-    const { signal: executionSignal, cleanup } = combineExecutionSignals([
-      context?.signal,
-      entry.signal,
-      this.disposalController.signal,
-    ]);
-    try {
-      return await awaitWithAbort(
-        () => Promise.resolve(entry.descriptor.execute(parsedArgs, { signal: executionSignal })),
-        executionSignal,
-      );
-    } finally {
-      cleanup();
-    }
+    const signal = combineSignals(this.disposalController.signal, context?.signal, entry.signal);
+    return awaitWithAbort(
+      () => Promise.resolve(entry.descriptor.execute(parsedArgs, { signal })),
+      signal,
+    );
   }
 
   dispose(): void {
     if (this.isDisposed) return;
     this.isDisposed = true;
     const hadTools = this.entries.size > 0;
-    for (const entry of this.entries.values()) {
-      if (entry.signal && entry.onAbort) {
-        entry.signal.removeEventListener("abort", entry.onAbort);
-      }
-    }
+    for (const entry of this.entries.values()) this.detach(entry);
     this.entries.clear();
-    this.toolDescriptors.clear();
-    this.disposalController.abort(
-      new DOMException("ModelContext has been disposed.", "AbortError"),
-    );
-    if (hadTools) {
-      this.dispatchToolChange();
-    }
+    this.disposalController.abort(new DOMException("ModelContext has been disposed.", "AbortError"));
+    if (hadTools) this.dispatchEvent(new Event("toolchange"));
   }
 
-  private dispatchToolChange(): void {
-    this.dispatchEvent(new Event("toolchange"));
+  private detach(entry: RegisteredToolEntry): void {
+    if (entry.signal && entry.onAbort) {
+      entry.signal.removeEventListener("abort", entry.onAbort);
+    }
   }
 }
 
@@ -358,34 +276,26 @@ export function installLocalModelContext(
 
   const target: ModelContextInstallTarget = options.target ?? "document";
   const hasExplicitHost = options.document !== undefined || options.navigator !== undefined;
-  const targetDocument = options.document ?? (hasExplicitHost ? undefined : globalDocument());
+  const targetDocument =
+    options.document ??
+    (hasExplicitHost || typeof document === "undefined" ? undefined : document);
   const targetNavigator =
     options.navigator ??
     (options.document
       ? options.document.defaultView?.navigator ?? undefined
       : hasExplicitHost
         ? undefined
-        : targetDocument?.defaultView?.navigator ?? globalNavigator());
+        : targetDocument?.defaultView?.navigator ??
+          (typeof navigator === "undefined" ? undefined : navigator));
 
   // Never clobber or shadow an existing native (or already installed) WebMCP surface.
-  const existingDocumentContext = readModelContext(targetDocument);
-  if (existingDocumentContext) {
-    return {
-      modelContext: existingDocumentContext,
-      installed: false,
-      surface: "document",
-      cleanup: () => {},
-    };
+  const existingDocument = readModelContext(targetDocument);
+  if (existingDocument) {
+    return { modelContext: existingDocument, installed: false, surface: "document", cleanup: () => {} };
   }
-
-  const existingNavigatorContext = readModelContext(targetNavigator);
-  if (existingNavigatorContext) {
-    return {
-      modelContext: existingNavigatorContext,
-      installed: false,
-      surface: "navigator",
-      cleanup: () => {},
-    };
+  const existingNavigator = readModelContext(targetNavigator);
+  if (existingNavigator) {
+    return { modelContext: existingNavigator, installed: false, surface: "navigator", cleanup: () => {} };
   }
 
   const host: object | undefined = target === "navigator" ? targetNavigator : targetDocument;
@@ -410,18 +320,10 @@ export function installLocalModelContext(
     cleanedUp = true;
     context.dispose();
     if (readModelContext(host) === context) {
-      if (previousDescriptor) {
-        Object.defineProperty(host, "modelContext", previousDescriptor);
-      } else {
-        Reflect.deleteProperty(host, "modelContext");
-      }
+      if (previousDescriptor) Object.defineProperty(host, "modelContext", previousDescriptor);
+      else Reflect.deleteProperty(host, "modelContext");
     }
   };
 
-  return {
-    modelContext: context,
-    installed: true,
-    surface: target,
-    cleanup,
-  };
+  return { modelContext: context, installed: true, surface: target, cleanup };
 }
