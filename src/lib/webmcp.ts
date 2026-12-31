@@ -11,6 +11,7 @@ import type {
   GraftTool,
   JsonValue,
   ModelContextLike,
+  ModelContextToolAnnotations,
   ModelContextToolDescriptor,
   ToolExecutionContext,
   ToolContentResult,
@@ -44,6 +45,18 @@ export interface WebMCPRegistrationLifecycleOptions extends WebMCPRegistryOption
 
 function emptyReport(available: boolean): ToolRegistrationReport {
   return { available, registered: [], skipped: [], failures: [] };
+}
+
+export function toolAnnotations(
+  tool: Pick<GraftTool, "readOnly" | "destructive">,
+): ModelContextToolAnnotations {
+  const annotations: ModelContextToolAnnotations = {
+    readOnlyHint: tool.readOnly,
+    untrustedContentHint: true,
+  };
+  if (tool.destructive) annotations.consequentialHint = true;
+  else if (!tool.readOnly) annotations.consequentialHint = false;
+  return annotations;
 }
 
 function globalDocument(): Document | undefined {
@@ -253,10 +266,7 @@ export class WebMCPRegistry {
       name: tool.name,
       description: tool.description,
       inputSchema: tool.inputSchema,
-      annotations: {
-        readOnlyHint: tool.readOnly,
-        untrustedContentHint: true,
-      },
+      annotations: toolAnnotations(tool),
       execute: async (
         args: Record<string, unknown>,
         context?: ToolExecutionContext,

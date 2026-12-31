@@ -36,7 +36,7 @@ Object.assign(globalThis, {
   Event: dom.window.Event,
 });
 
-const { compileDocument, snapshotFingerprint, toolSetFingerprint } = await import(
+const { compileDocument, snapshotFingerprint, toolAnnotations, toolSetFingerprint } = await import(
   "../src/lib/index.js"
 );
 const { sanitizeFixtureHtml } = await import("../src/sanitize.js");
@@ -325,7 +325,7 @@ const tools = reviewedCompilationTools.map((tool) => ({
   name: tool.name,
   description: tool.description,
   inputSchema: tool.inputSchema,
-  annotations: { readOnlyHint: tool.readOnly, untrustedContentHint: true },
+  annotations: toolAnnotations(tool),
   status: tool.status,
   recipe: tool.recipe,
   selector: tool.selector,
