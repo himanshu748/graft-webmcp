@@ -88,33 +88,39 @@ describe("i18n snapshot lang, naming, transliteration and deduplication", () => 
       "get_page_summary",
       "get_page_outline",
       "search_site",
-      "search_support",
-      "list_books",
-      "get_book",
-      "list_events",
-      "get_event",
-      "list_shipping_rates",
-      "list_store_hours",
+      "search_site_2",
+      "list_items",
+      "get_item",
+      "list_items_2",
+      "get_item_2",
+      "list_rows",
+      "list_rows_2",
     ]);
     expect(toolSetFingerprint(compilation.tools)).toBe(
       toolSetFingerprint(deriveTools(loadFixtureDocument("i18n-japanese.html"))),
     );
 
     const searchSite = requireTool(compilation.tools, "search_site");
-    const searchSupport = requireTool(compilation.tools, "search_support");
+    const searchSupport = requireTool(compilation.tools, "search_site_2");
     expect(searchSite.description).toContain("Search “商品検索” using its visible controls.");
     expect(searchSite.inputSchema.properties?.q?.description).toBe(
       "Value for the “商品を検索” control.",
     );
     expect(searchSupport.description).toContain("Search “サポート検索” using its visible controls.");
 
-    const listBooks = requireTool(compilation.tools, "list_books");
-    const getBook = requireTool(compilation.tools, "get_book");
+    const listBooks = requireTool(compilation.tools, "list_items");
+    const getBook = requireTool(compilation.tools, "get_item");
     expect(listBooks.description).toContain("List “おすすめ書籍” visible on the current page.");
-    expect(getBook.description).toContain("Return one book from “おすすめ書籍” by its exact title.");
+    expect(getBook.description).toContain("Return one item from “おすすめ書籍” by its exact title.");
+    expect(requireTool(compilation.tools, "list_items_2").description).toContain(
+      "List “開催イベント” visible on the current page.",
+    );
 
-    const listShipping = requireTool(compilation.tools, "list_shipping_rates");
+    const listShipping = requireTool(compilation.tools, "list_rows");
     expect(listShipping.description).toContain("Query “配送料金表” by its visible columns.");
+    expect(requireTool(compilation.tools, "list_rows_2").description).toContain(
+      "Query “営業時間” by its visible columns.",
+    );
     expect(Object.keys(listShipping.inputSchema.properties ?? {})).toEqual([
       "offset",
       "limit",
@@ -150,23 +156,25 @@ describe("i18n snapshot lang, naming, transliteration and deduplication", () => 
       "get_page_summary",
       "get_page_outline",
       "search_site",
-      "search_offices",
-      "list_notices",
-      "get_notice",
+      "search_site_2",
       "list_items",
       "get_item",
-      "list_service_fees",
+      "list_items_2",
+      "get_item_2",
+      "list_rows",
     ]);
 
     const searchSchemes = requireTool(compilation.tools, "search_site");
-    const searchOffices = requireTool(compilation.tools, "search_offices");
+    const searchOffices = requireTool(compilation.tools, "search_site_2");
     expect(searchSchemes.description).toContain("Search “योजनाएं खोजें” using its visible controls.");
     expect(searchOffices.description).toContain("Search “कार्यालय खोजें” using its visible controls.");
 
-    const listItems = requireTool(compilation.tools, "list_items");
-    expect(listItems.description).toContain("List “लोकप्रिय सेवाएं” visible on the current page.");
+    const listNotices = requireTool(compilation.tools, "list_items");
+    const listServices = requireTool(compilation.tools, "list_items_2");
+    expect(listNotices.description).toContain("List “नवीनतम सूचनाएं” visible on the current page.");
+    expect(listServices.description).toContain("List “लोकप्रिय सेवाएं” visible on the current page.");
 
-    const listFees = requireTool(compilation.tools, "list_service_fees");
+    const listFees = requireTool(compilation.tools, "list_rows");
     expect(listFees.description).toContain("Query “शुल्क तालिका” by its visible columns.");
     expect(listFees.inputSchema.properties?.column_2?.description).toContain("“शुल्क”");
 
@@ -194,10 +202,10 @@ describe("i18n snapshot lang, naming, transliteration and deduplication", () => 
       "get_page_outline",
       "search_site",
       "search_site_2",
-      "list_articles",
-      "read_article",
-      "list_guides",
-      "read_guide",
+      "list_items",
+      "get_item",
+      "list_items_2",
+      "get_item_2",
       "list_rows",
       "list_rows_2",
     ]);
@@ -207,9 +215,12 @@ describe("i18n snapshot lang, naming, transliteration and deduplication", () => 
     expect(searchCatalog.description).toContain("Search “البحث في الكتالوج” using its visible controls.");
     expect(searchSupport.description).toContain("Search “البحث في الدعم” using its visible controls.");
 
-    const readArticle = requireTool(compilation.tools, "read_article");
-    expect(readArticle.description).toContain(
-      "Read one article from “أحدث المقالات” by its exact title.",
+    const getArticle = requireTool(compilation.tools, "get_item");
+    expect(getArticle.description).toContain(
+      "Return one item from “أحدث المقالات” by its exact title.",
+    );
+    expect(requireTool(compilation.tools, "list_items_2").description).toContain(
+      "List “أدلة الاستخدام” visible on the current page.",
     );
 
     const listPrices = requireTool(compilation.tools, "list_rows");
@@ -439,6 +450,89 @@ describe("i18n snapshot lang, naming, transliteration and deduplication", () => 
     );
   });
 
+  it("dedupes viewport-ID responsive copies and preserves English search_site defaults", () => {
+    const japaneseViewport = inlineDocument(
+      `<!doctype html><html lang="ja"><head><title>Viewport copies</title></head><body>
+        <header>
+          <form id="sp-search" role="search" action="/s" aria-label="検索">
+            <input type="search" name="q">
+          </form>
+        </header>
+        <main>
+          <form id="pc-search" role="search" action="/s" aria-label="検索">
+            <input type="search" name="q">
+          </form>
+          <section>
+            <h2>一覧</h2>
+            <ul id="sp-list"><li><h3>東京</h3></li><li><h3>大阪</h3></li><li><h3>京都</h3></li></ul>
+          </section>
+          <section>
+            <h2>一覧</h2>
+            <ul id="pc-list"><li><h3>東京</h3></li><li><h3>大阪</h3></li><li><h3>京都</h3></li></ul>
+          </section>
+          <table id="sp-rates">
+            <caption>料金</caption>
+            <thead><tr><th>地域</th><th>価格</th></tr></thead>
+            <tbody><tr><td>関東</td><td>¥600</td></tr></tbody>
+          </table>
+          <table id="pc-rates">
+            <caption>料金</caption>
+            <thead><tr><th>地域</th><th>価格</th></tr></thead>
+            <tbody><tr><td>関東</td><td>¥600</td></tr></tbody>
+          </table>
+        </main>
+      </body></html>`,
+      "/ja-viewport-ids.html",
+    );
+    const jaTools = deriveTools(japaneseViewport);
+    assertValidToolContracts(jaTools);
+    expect(jaTools.map((tool) => tool.name)).toEqual([
+      "get_page_summary",
+      "get_page_outline",
+      "search_site",
+      "list_items",
+      "get_item",
+      "list_rows",
+    ]);
+
+    const englishViewport = inlineDocument(
+      `<!doctype html><html lang="en"><head><title>English responsive</title></head><body>
+        <header>
+          <form id="topbar-search" role="search" action="/s" aria-label="Search">
+            <input type="search" name="q">
+          </form>
+        </header>
+        <nav>
+          <form id="drawer-search" role="search" action="/s" aria-label="Search">
+            <input type="search" name="q">
+          </form>
+        </nav>
+      </body></html>`,
+      "/en-viewport-ids.html",
+    );
+    const enViewportTools = deriveTools(englishViewport);
+    assertValidToolContracts(enViewportTools);
+    expect(enViewportTools.filter((tool) => tool.recipe === "R1").map((tool) => tool.name)).toEqual([
+      "search_site",
+    ]);
+
+    const singleSearchForm = inlineDocument(
+      `<!doctype html><html lang="en"><head><title>Single search</title></head><body>
+        <main>
+          <form id="searchform" role="search" aria-label="Search">
+            <input type="search" name="q">
+          </form>
+        </main>
+      </body></html>`,
+      "/en-searchform.html",
+    );
+    const singleTools = deriveTools(singleSearchForm);
+    assertValidToolContracts(singleTools);
+    expect(singleTools.filter((tool) => tool.recipe === "R1").map((tool) => tool.name)).toEqual([
+      "search_site",
+    ]);
+  });
+
   it("assigns readable fallback parameter keys for non-Latin input names and executes search locally", async () => {
     const document = inlineDocument(
       `<!doctype html><html lang="ja"><head><title>非ASCII入力</title></head><body>
@@ -465,7 +559,7 @@ describe("i18n snapshot lang, naming, transliteration and deduplication", () => 
 
     const tools = deriveTools(document);
     assertValidToolContracts(tools);
-    const search = requireTool(tools, "search_tea");
+    const search = requireTool(tools, "search_site");
     expect(Object.keys(search.inputSchema.properties ?? {})).toEqual(["query", "field_2"]);
 
     const result = await executeTool(

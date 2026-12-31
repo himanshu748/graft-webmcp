@@ -50,13 +50,6 @@ interface CollectionCandidate {
   inferredFromClasses: boolean;
 }
 
-function idNounFromSelector(selector: string): string {
-  const id = selector.match(/^#([A-Za-z][A-Za-z0-9_-]*)(?:\s|>|$)/)?.[1];
-  if (!id) return "";
-  const noun = nounFromLabel(id.replace(/[-_]+/g, " ").replace(/\b(?:form|filter)\b/gi, " "), "");
-  return noun && !isStructuralNoun(noun) ? noun : "";
-}
-
 function elementChildren(element: Element): Element[] {
   return [...element.children].filter(
     (child) => !["SCRIPT", "STYLE", "TEMPLATE", "NOSCRIPT"].includes(child.tagName),
@@ -840,9 +833,9 @@ export function collectionNounInfo(collection: CollectionSnapshot): {
   if (keys.includes("price") || keys.includes("availability")) {
     return { noun: "products", source: "row-fields" };
   }
-  const fromLabel = nounFromLabel(collection.label, "");
-  if (fromLabel && !isStructuralNoun(fromLabel)) return { noun: fromLabel, source: "label" };
-  return { noun: idNounFromSelector(collection.selector) || "items", source: "fallback" };
+  const fromLabel = nounFromLabel(collection.label, "items");
+  if (isStructuralNoun(fromLabel)) return { noun: "items", source: "fallback" };
+  return { noun: fromLabel, source: "label" };
 }
 
 export function collectionNoun(collection: CollectionSnapshot): string {
@@ -852,18 +845,12 @@ export function collectionNoun(collection: CollectionSnapshot): string {
 export function tableNoun(table: TableSnapshot): string {
   const idColumn = table.columns.find((column) => /_id$/.test(column.key));
   if (idColumn) return pluralize(idColumn.key.replace(/_id$/, ""));
-  const fromLabel = nounFromLabel(table.label, "");
-  if (fromLabel && !isStructuralNoun(fromLabel)) return fromLabel;
-  return idNounFromSelector(table.selector) || "rows";
+  const fromLabel = nounFromLabel(table.label, "rows");
+  return isStructuralNoun(fromLabel) ? "rows" : fromLabel;
 }
 
 export function searchNoun(form: SearchFormSnapshot): string {
-  const fromLabel =
-    form.label === "site search"
-      ? ""
-      : nounFromLabel(form.label.replace(/catalogue/gi, "catalog"), "");
-  if (fromLabel && /[a-z]/.test(fromLabel)) return fromLabel;
-  return idNounFromSelector(form.selector) || "site";
+  return nounFromLabel(form.label.replace(/catalogue/gi, "catalog"), "site");
 }
 
 export function snapshotFingerprint(snapshot: PageSnapshot): string {
