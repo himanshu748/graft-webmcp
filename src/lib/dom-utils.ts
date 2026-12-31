@@ -44,41 +44,13 @@ export function sanitizePageText(value: unknown, maxLength = 120): string {
 }
 
 const LATIN_TRANSLITERATIONS: Readonly<Record<string, string>> = {
-  ß: "ss",
-  æ: "ae",
-  œ: "oe",
-  ø: "o",
-  ł: "l",
-  đ: "d",
-  ð: "d",
-  þ: "th",
-  ı: "i",
+  ß: "ss", æ: "ae", œ: "oe", ø: "o", ł: "l", đ: "d", ð: "d", þ: "th", ı: "i",
 };
-
-const MAX_LANG_ANCESTOR_STEPS = 100;
 const SAFE_LANG_TAG = /^[A-Za-z]{1,8}(?:-[A-Za-z0-9]{1,8})*$/;
 const NON_ASCII_LETTER = /(?![A-Za-z])[\p{L}\p{M}]/u;
-const ENGLISH_NOUN_STOP_WORDS =
-  /\b(search|find|browse|view|show|all|our|the|a|an|for|by)\b/g;
-const GERMAN_NOUN_STOP_WORDS =
-  /\b(suche|suchen|durchsuchen|finden|filtern|anzeigen|alle|unsere|unser|der|die|das|den|dem|des|ein|eine|einen|einem|einer|im|in|fur|nach|von|und)\b/g;
-const LOCALE_PATH_SEGMENT =
-  /^(?:en|ja|hi|ar|de|fr|es|zh|ko|pt|ru|it|nl|pl|tr|vi|th|id|sv|da|fi|no|he|uk|cs)(?:-[a-z]{2})?$/i;
-const PAGE_FILE_SEGMENT = /\.(?:html?|php|aspx?|jsp|cfm)$/i;
 
-export function normalizeLangTag(value: unknown): string | null {
-  const raw = normalizeWhitespace(value).replace(/_/g, "-");
-  if (!raw || raw.length > 35 || !SAFE_LANG_TAG.test(raw)) return null;
-  return raw;
-}
-
-export function primaryLanguage(lang: string | null | undefined): string {
-  if (!lang) return "";
-  return lang.toLowerCase().split("-")[0] ?? "";
-}
-
-export function isNonEnglishLang(lang: string | null | undefined): boolean {
-  const primary = primaryLanguage(lang);
+export function isNonEnglishLang(lang?: string): boolean {
+  const primary = lang?.toLowerCase().split("-")[0];
   return Boolean(primary && primary !== "en");
 }
 
@@ -86,21 +58,17 @@ export function hasNonAsciiLetters(value: string): boolean {
   return NON_ASCII_LETTER.test(value);
 }
 
-export function readElementLang(element: Element | null): string | null {
-  let current: Element | null = element;
-  for (let steps = 0; current && steps < MAX_LANG_ANCESTOR_STEPS; steps += 1) {
-    if (current.hasAttribute("lang")) {
-      return normalizeLangTag(current.getAttribute("lang"));
-    }
-    if (current.hasAttribute("xml:lang")) {
-      return normalizeLangTag(current.getAttribute("xml:lang"));
-    }
-    current = current.parentElement;
+export function readElementLang(element: Element | null): string | undefined {
+  for (let current = element, steps = 0; current && steps < 100; steps += 1, current = current.parentElement) {
+    const attr = current.hasAttribute("lang") ? "lang" : current.hasAttribute("xml:lang") ? "xml:lang" : null;
+    if (!attr) continue;
+    const raw = normalizeWhitespace(current.getAttribute(attr)).replace(/_/g, "-");
+    return raw && raw.length <= 35 && SAFE_LANG_TAG.test(raw) ? raw : undefined;
   }
-  return null;
+  return undefined;
 }
 
-export function readDocumentLang(root: ParentNode): string | null {
+export function readDocumentLang(root: ParentNode): string | undefined {
   if (root.nodeType === 1) return readElementLang(root as Element);
   const ownerDocument = getOwnerDocument(root);
   return readElementLang(ownerDocument.body ?? ownerDocument.documentElement);
@@ -387,119 +355,13 @@ export function pluralize(value: string): string {
   return `${value}s`;
 }
 
-const STRUCTURAL_HINT_NOISE = new Set([
-  ...STRUCTURAL_NOUNS,
-  ...GENERIC_WORDS,
-  "form", "forms", "search", "searchbox", "searchform", "searchbar",
-  "filter", "filters", "query", "queries", "keyword", "keywords",
-  "lookup", "find", "finder", "input", "inputs", "field", "fields",
-  "control", "controls", "submit", "button", "buttons", "btn",
-  "label", "labels", "text", "select", "option", "options", "checkbox",
-  "bar", "bars", "drawer", "drawers", "modal", "modals", "dialog",
-  "sheet", "overlay", "popup", "toolbar", "topbar", "bottombar",
-  "banner", "hero", "card", "cards", "tile", "tiles", "area", "areas",
-  "region", "regions", "zone", "zones", "slot", "slots", "view", "views",
-  "page", "pages", "shell", "layout", "frame", "holder", "group", "groups",
-  "stack", "band", "rail", "strip", "column", "columns", "body", "head",
-  "foot", "top", "bottom", "left", "right", "start", "end", "only",
-  "compact", "full", "mini", "wide", "narrow", "sticky", "fixed",
-  "floating", "toggle", "trigger", "global", "local", "site", "rtl", "ltr",
-  "dark", "light", "sm", "md", "lg", "xl", "xs", "js", "ui", "app", "web",
-  "html", "htm", "php", "asp", "aspx", "jsp", "api", "index", "fixture",
-  "fixtures", "data", "test", "testid", "qa", "action", "actions",
-  "auto", "max", "min", "none", "relative", "absolute", "overflow", "scroll",
-  "rounded", "border", "shadow", "wrapper", "inner", "outer", "content",
-]);
-
-export function structuralHintFromText(
-  value: string,
-  lang?: string | null,
-): string {
-  const splitCamel = normalizeWhitespace(value).replace(/([a-z0-9])([A-Z])/g, "$1 $2");
-  const langSubtags = new Set(
-    (lang ?? "")
-      .toLowerCase()
-      .split("-")
-      .filter((part) => part.length >= 2 && part.length <= 3),
-  );
-  const tokens = transliterateAscii(splitCamel)
+export function nounFromLabel(label: string, fallback: string): string {
+  const cleaned = transliterateAscii(sanitizePageText(label, 70))
+    .replace(/\b(search|find|browse|view|show|all|our|the|a|an|for|by)\b/g, " ")
     .replace(/[^a-z0-9]+/g, " ")
-    .trim()
-    .split(/\s+/)
-    .filter((token) => {
-      if (token.length <= 2) return false;
-      if (!/^[a-z]/.test(token) || /^[a-z]\d+$/.test(token)) return false;
-      if (langSubtags.has(token)) return false;
-      const stem = token.replace(/\d+$/, "");
-      if (!stem || stem.length <= 2 || STRUCTURAL_HINT_NOISE.has(token) || STRUCTURAL_HINT_NOISE.has(stem)) {
-        return false;
-      }
-      return true;
-    });
-  return tokens.slice(-2).join("_");
-}
-
-export function structuralHintFromAction(
-  rawAction: string,
-  lang?: string | null,
-): string {
-  const trimmed = normalizeWhitespace(rawAction);
-  if (!trimmed) return "";
-  try {
-    const url = new URL(trimmed, "https://graft.local");
-    if (url.protocol !== "https:" && url.protocol !== "http:") return "";
-    const segments = url.pathname
-      .split("/")
-      .map((segment) => {
-        try {
-          return decodeURIComponent(segment);
-        } catch {
-          return segment;
-        }
-      })
-      .filter(
-        (segment) =>
-          Boolean(segment) &&
-          !PAGE_FILE_SEGMENT.test(segment) &&
-          !LOCALE_PATH_SEGMENT.test(segment),
-      );
-    for (let index = segments.length - 1; index >= 0; index -= 1) {
-      const hint = structuralHintFromText(segments[index] ?? "", lang);
-      if (hint) return hint;
-    }
-    if (url.hash) {
-      const fromHash = structuralHintFromText(url.hash.slice(1), lang);
-      if (fromHash) return fromHash;
-    }
-    for (const param of ["scope", "section", "type", "category"]) {
-      const value = url.searchParams.get(param);
-      if (!value) continue;
-      const fromParam = structuralHintFromText(value, lang);
-      if (fromParam) return fromParam;
-    }
-  } catch {
-    return "";
-  }
-  return "";
-}
-
-export function nounFromLabel(
-  label: string,
-  fallback: string,
-  lang?: string | null,
-): string {
-  let cleaned = transliterateAscii(sanitizePageText(label, 70)).replace(
-    ENGLISH_NOUN_STOP_WORDS,
-    " ",
-  );
-  if (primaryLanguage(lang) === "de") {
-    cleaned = cleaned.replace(GERMAN_NOUN_STOP_WORDS, " ");
-  }
-  cleaned = cleaned.replace(/[^a-z0-9]+/g, " ").trim();
+    .trim();
   const tokens = cleaned.split(/\s+/).filter(Boolean);
-  if (tokens.length === 0 || tokens.every((token) => /^\d+$/.test(token))) {
-    return fallback;
-  }
+  if (tokens.length === 0 || tokens.every((token) => /^\d+$/.test(token))) return fallback;
   return tokens.slice(-2).join("_") || fallback;
 }
 

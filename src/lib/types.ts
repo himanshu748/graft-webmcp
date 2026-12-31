@@ -40,7 +40,7 @@ export interface HeadingSnapshot {
   level: number;
   text: string;
   selector: string;
-  lang: string | null;
+  lang?: string;
 }
 
 export interface SnapshotRow {
@@ -51,8 +51,7 @@ export interface SnapshotRow {
 export interface CollectionSnapshot {
   id: string;
   label: string;
-  lang: string | null;
-  structuralHint: string;
+  lang?: string;
   selector: string;
   itemSelector: string;
   count: number;
@@ -72,7 +71,6 @@ export interface SectionGroupItemSnapshot {
 export interface SectionGroupSnapshot {
   id: string;
   noun: string;
-  lang: string | null;
   selector: string;
   sections: SectionGroupItemSnapshot[];
 }
@@ -86,8 +84,7 @@ export interface TableColumnSnapshot {
 export interface TableSnapshot {
   id: string;
   label: string;
-  lang: string | null;
-  structuralHint: string;
+  lang?: string;
   selector: string;
   columns: TableColumnSnapshot[];
   rows: SnapshotRow[];
@@ -97,10 +94,8 @@ export interface TableSnapshot {
 export interface SearchFormSnapshot {
   id: string;
   label: string;
-  labelFromPage: boolean;
-  lang: string | null;
-  structuralHint: string;
-  actionTarget: string | null;
+  lang?: string;
+  formAction?: string;
   selector: string;
   inputSelector: string;
   inputName: string;
@@ -127,7 +122,6 @@ export interface SearchFormFieldSnapshot {
 export interface LocalActionSnapshot {
   id: string;
   label: string;
-  lang: string | null;
   selector: string;
   toolName: string;
   productSelector: string;
@@ -139,7 +133,7 @@ export interface LocalActionSnapshot {
 export interface PageSnapshot {
   title: string;
   url: string;
-  lang: string | null;
+  lang?: string;
   description: string;
   mainText: string;
   headings: HeadingSnapshot[];
@@ -154,8 +148,7 @@ export interface PageSnapshot {
 export interface ActionCandidateSnapshot {
   id: string;
   label: string;
-  lang: string | null;
-  structuralHint: string;
+  lang?: string;
   verb: string;
   selector: string;
   count: number;

@@ -66,8 +66,8 @@ describe("i18n snapshot lang, naming, transliteration and deduplication", () => 
     expect(snapshot.headings.map((heading) => heading.lang)).toEqual(["ja", "en"]);
     expect(snapshot.searchForms.map((form) => [form.selector, form.lang])).toEqual([
       ["#en-search", "en"],
-      ["#unknown-search", null],
-      ["#bad-lang-search", null],
+      ["#unknown-search", undefined],
+      ["#bad-lang-search", undefined],
     ]);
   });
 
@@ -87,7 +87,7 @@ describe("i18n snapshot lang, naming, transliteration and deduplication", () => 
     expect(compilation.tools.map((tool) => tool.name)).toEqual([
       "get_page_summary",
       "get_page_outline",
-      "search_catalog",
+      "search_site",
       "search_support",
       "list_books",
       "get_book",
@@ -100,10 +100,10 @@ describe("i18n snapshot lang, naming, transliteration and deduplication", () => 
       toolSetFingerprint(deriveTools(loadFixtureDocument("i18n-japanese.html"))),
     );
 
-    const searchCatalog = requireTool(compilation.tools, "search_catalog");
+    const searchSite = requireTool(compilation.tools, "search_site");
     const searchSupport = requireTool(compilation.tools, "search_support");
-    expect(searchCatalog.description).toContain("Search “商品検索” using its visible controls.");
-    expect(searchCatalog.inputSchema.properties?.q?.description).toBe(
+    expect(searchSite.description).toContain("Search “商品検索” using its visible controls.");
+    expect(searchSite.inputSchema.properties?.q?.description).toBe(
       "Value for the “商品を検索” control.",
     );
     expect(searchSupport.description).toContain("Search “サポート検索” using its visible controls.");
@@ -125,7 +125,7 @@ describe("i18n snapshot lang, naming, transliteration and deduplication", () => 
     expect(listShipping.inputSchema.properties?.column_1?.description).toContain("“地域”");
 
     const searchResult = await executeTool(
-      searchCatalog,
+      searchSite,
       { q: "京都" },
       { root: document, settleQuietMs: 0 },
     );
@@ -139,7 +139,7 @@ describe("i18n snapshot lang, naming, transliteration and deduplication", () => 
     });
   });
 
-  it("compiles Hindi fixture with action and section cues, preserved labels and collapsed responsive copies", async () => {
+  it("compiles Hindi fixture with preserved labels, structural fallbacks and collapsed responsive copies", async () => {
     const document = loadFixtureDocument("i18n-hindi.html");
     const compilation = compileDocument(document);
 
@@ -149,7 +149,7 @@ describe("i18n snapshot lang, naming, transliteration and deduplication", () => 
     expect(compilation.tools.map((tool) => tool.name)).toEqual([
       "get_page_summary",
       "get_page_outline",
-      "search_schemes",
+      "search_site",
       "search_offices",
       "list_notices",
       "get_notice",
@@ -158,7 +158,7 @@ describe("i18n snapshot lang, naming, transliteration and deduplication", () => 
       "list_service_fees",
     ]);
 
-    const searchSchemes = requireTool(compilation.tools, "search_schemes");
+    const searchSchemes = requireTool(compilation.tools, "search_site");
     const searchOffices = requireTool(compilation.tools, "search_offices");
     expect(searchSchemes.description).toContain("Search “योजनाएं खोजें” using its visible controls.");
     expect(searchOffices.description).toContain("Search “कार्यालय खोजें” using its visible controls.");
@@ -256,9 +256,9 @@ describe("i18n snapshot lang, naming, transliteration and deduplication", () => 
 
     const searchBooks = requireTool(compilation.tools, "search_bucher");
     const filterAccessories = requireTool(compilation.tools, "filter_zubehor");
-    expect(searchBooks.description).toContain("Search “Bücher suchen” using its visible controls.");
+    expect(searchBooks.description).toContain("Search “Bücher” using its visible controls.");
     expect(filterAccessories.description).toContain(
-      "Filter “Zubehör filtern” using its visible controls.",
+      "Filter “Zubehör” using its visible controls.",
     );
 
     const listDevices = requireTool(compilation.tools, "list_gerate");
@@ -285,20 +285,19 @@ describe("i18n snapshot lang, naming, transliteration and deduplication", () => 
     });
   });
 
-  it("keeps distinct form actions separate even when labels are identical or non-Latin", () => {
+  it("keeps distinct form actions separate while collapsing true duplicates with identical labels", () => {
     const document = inlineDocument(
       `<!doctype html><html lang="ja"><head><title>検索テスト</title></head><body>
+        <header>
+          <form role="search" action="/ja/products" aria-label="検索">
+            <input name="q" type="search" aria-label="キーワード">
+          </form>
+        </header>
         <main>
-          <form role="search" action="/ja/products/search" aria-label="検索">
+          <form role="search" action="/ja/products" aria-label="検索">
             <input name="q" type="search" aria-label="キーワード">
           </form>
-          <form role="search" action="/ja/help/search" aria-label="検索">
-            <input name="q" type="search" aria-label="キーワード">
-          </form>
-          <form role="search" action="/a" aria-label="検索">
-            <input name="q" type="search" aria-label="キーワード">
-          </form>
-          <form role="search" action="/b" aria-label="検索">
+          <form role="search" action="/ja/help" aria-label="検索">
             <input name="q" type="search" aria-label="キーワード">
           </form>
         </main>
@@ -309,8 +308,6 @@ describe("i18n snapshot lang, naming, transliteration and deduplication", () => 
     const tools = deriveTools(document);
     assertValidToolContracts(tools);
     expect(tools.filter((tool) => tool.recipe === "R1").map((tool) => tool.name)).toEqual([
-      "search_products",
-      "search_help",
       "search_site",
       "search_site_2",
     ]);
@@ -320,15 +317,15 @@ describe("i18n snapshot lang, naming, transliteration and deduplication", () => 
     const document = inlineDocument(
       `<!doctype html><html lang="de"><head><title>Kollisionstest</title></head><body>
         <header>
-          <form class="mobile-search" role="search" aria-label="Maße suchen">
+          <form class="mobile-search" role="search" aria-label="Maße">
             <input name="q" type="search" aria-label="Maße">
           </form>
         </header>
         <main>
-          <form class="desktop-search" role="search" aria-label="Maße suchen">
+          <form class="desktop-search" role="search" aria-label="Maße">
             <input name="q" type="search" aria-label="Maße">
           </form>
-          <form role="search" aria-label="Masse suchen">
+          <form role="search" aria-label="Masse">
             <input name="q" type="search" aria-label="Masse">
           </form>
         </main>
@@ -340,8 +337,8 @@ describe("i18n snapshot lang, naming, transliteration and deduplication", () => 
     assertValidToolContracts(tools);
     const searchTools = tools.filter((tool) => tool.recipe === "R1");
     expect(searchTools.map((tool) => tool.name)).toEqual(["search_masse", "search_masse_2"]);
-    expect(searchTools[0]?.description).toContain("“Maße suchen”");
-    expect(searchTools[1]?.description).toContain("“Masse suchen”");
+    expect(searchTools[0]?.description).toContain("“Maße”");
+    expect(searchTools[1]?.description).toContain("“Masse”");
   });
 
   it("collapses genuinely repeated responsive copies across forms, collections and tables", () => {

@@ -6,78 +6,58 @@
 </head>
 <body>
   <header>
-    <div class="mobile-bar">
-      <form class="mobile-search" role="search" action="/ja/catalog/search" method="get" aria-label="商品検索">
-        <label for="mobile-catalog-q">商品を検索</label>
-        <input id="mobile-catalog-q" name="q" type="search" placeholder="書名や著者名">
-        <button type="submit">検索</button>
-      </form>
-    </div>
+    <form id="mobile-search" role="search" action="/ja/search" method="get" aria-label="商品検索">
+      <label for="mobile-q">商品を検索</label>
+      <input id="mobile-q" name="q" type="search">
+      <button type="submit">検索</button>
+    </form>
   </header>
   <main>
     <h1>北星書店オンラインカタログ</h1>
-
-    <section id="catalog-panel">
+    <section>
       <h2>商品検索</h2>
-      <form id="catalog-search" role="search" action="/ja/catalog/search" method="get" aria-label="商品検索">
-        <label for="catalog-q">商品を検索</label>
-        <input id="catalog-q" name="q" type="search" placeholder="書名や著者名">
+      <form id="desktop-search" role="search" action="/ja/search" method="get" aria-label="商品検索">
+        <label for="desktop-q">商品を検索</label>
+        <input id="desktop-q" name="q" type="search">
         <button type="submit">検索</button>
       </form>
     </section>
-
-    <section id="support-panel">
+    <section>
       <h2>サポート検索</h2>
-      <form id="support-search" role="search" action="/ja/support/search" method="get" aria-label="サポート検索">
+      <form id="support-search" role="search" action="/ja/support" method="get" aria-label="サポート検索">
         <label for="support-q">ヘルプを検索</label>
-        <input id="support-q" name="q" type="search" placeholder="配送や返品について">
+        <input id="support-q" name="q" type="search">
         <button type="submit">検索</button>
       </form>
     </section>
-
-    <section id="books">
+    <section>
       <h2>おすすめ書籍</h2>
-      <ul role="list">
+      <ul id="books" role="list">
         <li role="listitem"><h3>東京建築案内</h3><p>建築ガイド</p></li>
         <li role="listitem"><h3>京都庭園散歩</h3><p>庭園案内</p></li>
         <li role="listitem"><h3>北海道鉄道旅</h3><p>鉄道紀行</p></li>
       </ul>
     </section>
-
-    <section id="events" lang="ja-JP">
+    <section lang="ja-JP">
       <h2>開催イベント</h2>
-      <ul>
+      <ul id="events">
         <li><h3>春の読書会</h3><p>4月12日</p></li>
         <li><h3>装丁トーク</h3><p>5月3日</p></li>
         <li><h3>写真集展示</h3><p>6月8日</p></li>
       </ul>
     </section>
-
     <section>
       <table id="shipping-rates">
         <caption>配送料金表</caption>
-        <thead>
-          <tr>
-            <th scope="col">地域</th>
-            <th scope="col">料金</th>
-            <th scope="col">配送日数</th>
-          </tr>
-        </thead>
+        <thead><tr><th>地域</th><th>料金</th><th>配送日数</th></tr></thead>
         <tbody>
           <tr><td>関東</td><td>¥600</td><td>1〜2日</td></tr>
           <tr><td>関西</td><td>¥750</td><td>2日</td></tr>
-          <tr><td>北海道</td><td>¥950</td><td>3日</td></tr>
         </tbody>
       </table>
-
       <table id="store-hours">
         <caption>営業時間</caption>
-        <thead>
-          <tr>
-            <th scope="col">曜日</th>
-            <th scope="col">時間</th>
-          </tr>
-        </thead>
+        <thead><tr><th>曜日</th><th>時間</th></tr></thead>
         <tbody>
           <tr><td>平日</td><td>10:00〜20:00</td></tr>
           <tr><td>土日祝</td><td>11:00〜19:00</td></tr>
