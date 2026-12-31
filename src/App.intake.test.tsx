@@ -225,11 +225,13 @@ describe("tool test lifecycle across source switches", () => {
     const staleRunA = queueDeferredToolRun();
     await runSelectedToolFromUi();
     expect(staleRunA.toolName).toBe("get_page_summary");
+    expect(staleRunA.signal?.aborted).toBe(false);
     expect(runButton().getAttribute("aria-busy")).toBe("true");
     expect(runButton().disabled).toBe(true);
 
     await choose("Owned fixture");
     await act(async () => vi.advanceTimersByTimeAsync(500));
+    expect(staleRunA.signal?.aborted).toBe(true);
 
     const fixtureBefore = await snapshot();
     expect(fixtureBefore.source).toBe("/fixtures/catalog.html");
@@ -412,6 +414,61 @@ describe("tool test lifecycle across source switches", () => {
       dialogProto.showModal = originalShowModal;
       dialogProto.close = originalClose;
     }
+  });
+
+  it("blocks running a tool during compile and live-to-live switch without leaving the next source stuck", async () => {
+    const [sourceA, sourceB] = livePresets;
+    await respond(sourceA!.url, "Source A Page");
+
+    const staleRunA = queueDeferredToolRun();
+    await runSelectedToolFromUi();
+    expect(staleRunA.signal?.aborted).toBe(false);
+
+    // Live-to-live switch aborts the active run and disables Run while loading.
+    await choose(sourceB!.label);
+    expect(staleRunA.signal?.aborted).toBe(true);
+    expect(runButton().disabled).toBe(true);
+
+    const blockedDuringLoad = queueDeferredToolRun();
+    await runSelectedToolFromUi();
+    expect(blockedDuringLoad.toolName).toBeUndefined();
+
+    // Finish live source B compile and confirm stale A does not disturb B.
+    await respond(sourceB!.url, "Source B Page");
+    expect((await snapshot()).source).toBe(sourceB!.url);
+    expect(runButton().disabled).toBe(false);
+
+    await staleRunA.resolve({ ok: true, message: "Stale live A result" });
+    expect(container.querySelector("iframe")?.getAttribute("srcdoc")).toContain("Source B Page");
+    expect(timelineRows()).toEqual([]);
+
+    // Switch to Owned fixture and attempt a run both before commit and mid-compile during WAIT(100).
+    const fixtureButton = [...container.querySelectorAll("button")].find((item) =>
+      item.textContent?.includes("Owned fixture"),
+    )!;
+    await act(async () => {
+      fixtureButton.click();
+      runButton().click();
+      await Promise.resolve();
+    });
+    await act(async () => vi.advanceTimersByTimeAsync(50));
+    expect(runButton().disabled).toBe(true);
+
+    await runSelectedToolFromUi();
+    expect(blockedDuringLoad.toolName).toBeUndefined();
+    deferredToolRuns.length = 0;
+
+    // Complete Owned fixture compile and verify the new source is usable and unblocked.
+    await act(async () => vi.advanceTimersByTimeAsync(500));
+    expect((await snapshot()).source).toBe("/fixtures/catalog.html");
+    expect(runButton().disabled).toBe(false);
+    expect(runButton().getAttribute("aria-busy")).toBe("false");
+
+    await chooseTool("list_products");
+    await runSelectedToolFromUi();
+    expect(timelineRows()).toHaveLength(1);
+    expect(timelineRows()[0]).toContain("list_products");
+    expect(runButton().disabled).toBe(false);
   });
 
   it("aborts and ignores a pending tool test on unmount", async () => {

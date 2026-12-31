@@ -632,6 +632,7 @@ export function App() {
     if (compileTokenRef.current !== token) return;
     const session = ++sourceSessionRef.current;
     resetActiveToolRun();
+    sourceDocumentRef.current = null;
     if (source.kind !== "live") setIntakeStatus("idle");
     setPhase("compiling");
     setCompileStage(0);
@@ -1042,6 +1043,7 @@ export function App() {
   ]);
 
   const runSelectedTool = useCallback(async () => {
+    if (phase === "compiling" || intakeStatus === "loading") return;
     const tool = selectedTool;
     const sourceDocument = sourceDocumentRef.current;
     if (!tool || !sourceDocument) return;
@@ -1111,11 +1113,11 @@ export function App() {
       if (toolRunAbortRef.current === controller) {
         toolRunAbortRef.current = null;
       }
-      if (isCurrentRun()) {
+      if (toolRunTokenRef.current === runToken) {
         setRunningTool(null);
       }
     }
-  }, [addTimelineEntry, argumentValues, requestConfirmation, selectedTool]);
+  }, [addTimelineEntry, argumentValues, intakeStatus, phase, requestConfirmation, selectedTool]);
 
   const buildExport = useCallback(() => {
     if (!snapshot || tools.length === 0) return null;
@@ -2067,6 +2069,8 @@ export function App() {
                           className="run-button"
                           aria-busy={runningTool === selectedTool.id}
                           disabled={
+                            phase === "compiling" ||
+                            intakeStatus === "loading" ||
                             runningTool !== null ||
                             selectedTool.status === "held" ||
                             selectedTool.status === "rejected"
