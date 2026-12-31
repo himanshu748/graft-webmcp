@@ -550,36 +550,38 @@ export function App() {
   const requestConfirmation = useCallback(
     (request: { tool: GraftTool; args: Record<string, unknown> }) =>
       new Promise<boolean>((resolve) => {
-        setPendingConfirmation((current) => {
-          current?.resolve(false);
-          return {
-            toolName: request.tool.name,
-            args: request.args,
-            resolve,
-          };
-        });
+        const previous = pendingConfirmationRef.current;
+        const next: PendingConfirmation = {
+          toolName: request.tool.name,
+          args: request.args,
+          resolve,
+        };
+        pendingConfirmationRef.current = next;
+        previous?.resolve(false);
+        setPendingConfirmation(next);
       }),
     [],
   );
 
-  const settleConfirmation = useCallback(
-    (approved: boolean) => {
-      if (!pendingConfirmation) return;
-      pendingConfirmation.resolve(approved);
-      setPendingConfirmation(null);
-    },
-    [pendingConfirmation],
-  );
+  const settleConfirmation = useCallback((approved: boolean) => {
+    const current = pendingConfirmationRef.current;
+    if (!current) return;
+    pendingConfirmationRef.current = null;
+    current.resolve(approved);
+    setPendingConfirmation(null);
+  }, []);
 
   const resetActiveToolRun = useCallback(() => {
     toolRunTokenRef.current += 1;
     toolRunAbortRef.current?.abort();
     toolRunAbortRef.current = null;
     setRunningTool(null);
-    setPendingConfirmation((current) => {
-      current?.resolve(false);
-      return null;
-    });
+    const pending = pendingConfirmationRef.current;
+    if (pending) {
+      pendingConfirmationRef.current = null;
+      pending.resolve(false);
+    }
+    setPendingConfirmation(null);
   }, []);
 
   const addTimelineEntry = useCallback(
@@ -709,10 +711,10 @@ export function App() {
       await previousRegistry?.dispose();
       if (compileTokenRef.current !== token) return;
       let registrationComplete = false;
-      const registry = new WebMCPRegistry({
+      const registry: WebMCPRegistry = new WebMCPRegistry({
         root: sourceDocument,
         maxOutputChars: DEMO_OUTPUT_BUDGET,
-        confirm: (request) =>
+        confirm: (request): Promise<boolean> =>
           registryRef.current === registry && sourceSessionRef.current === session
             ? requestConfirmation(request)
             : Promise.resolve(false),
@@ -894,10 +896,6 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    pendingConfirmationRef.current = pendingConfirmation;
-  }, [pendingConfirmation]);
-
-  useEffect(() => {
     return () => {
       compileTokenRef.current += 1;
       sourceSessionRef.current += 1;
@@ -907,7 +905,9 @@ export function App() {
       const registry = registryRef.current;
       registryRef.current = null;
       void registry?.dispose();
-      pendingConfirmationRef.current?.resolve(false);
+      const pending = pendingConfirmationRef.current;
+      pendingConfirmationRef.current = null;
+      pending?.resolve(false);
       verificationRequestRef.current?.abort();
     };
   }, []);

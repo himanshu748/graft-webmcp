@@ -159,8 +159,10 @@ function queueDeferredToolRun() {
     reject = rej;
   });
   const control = {
+    tool: undefined as GraftTool | undefined,
     toolName: undefined as string | undefined,
     signal: undefined as AbortSignal | undefined,
+    confirm: undefined as ExecuteToolOptions["confirm"],
     resolve: async (result: ToolExecutionResult) => {
       await act(async () => {
         resolve(result);
@@ -177,8 +179,10 @@ function queueDeferredToolRun() {
     },
   };
   deferredToolRuns.push((tool, options) => {
+    control.tool = tool;
     control.toolName = tool.name;
     control.signal = options?.signal;
+    control.confirm = options?.confirm;
     return promise;
   });
   return control;
@@ -346,6 +350,68 @@ describe("tool test lifecycle across source switches", () => {
     expect(container.querySelector(".system-error")).toBeNull();
     expect(container.textContent).not.toContain("Stale Source A returned error");
     expect(runButton().disabled).toBe(false);
+  });
+
+  it("settles pending confirmation and blocks stale confirmation prompts after switching sources", async () => {
+    const dialogProto = HTMLDialogElement.prototype;
+    const originalShowModal = dialogProto.showModal;
+    const originalClose = dialogProto.close;
+    dialogProto.showModal = function showModal() {
+      this.setAttribute("open", "");
+    };
+    dialogProto.close = function close() {
+      this.removeAttribute("open");
+    };
+
+    try {
+      const sourceA = livePresets[0]!;
+      await respond(sourceA.url, "Source A Page");
+
+      const staleRunA = queueDeferredToolRun();
+      await runSelectedToolFromUi();
+
+      let firstConfirm!: boolean | Promise<boolean>;
+      await act(async () => {
+        firstConfirm = staleRunA.confirm!({
+          tool: staleRunA.tool!,
+          args: { item: "a" },
+          target: null,
+        });
+      });
+
+      const dialog = container.querySelector<HTMLDialogElement>("dialog.confirm-dialog")!;
+      expect(dialog.open).toBe(true);
+      expect(dialog.textContent).toContain("get_page_summary");
+
+      await choose("Owned fixture");
+      await act(async () => vi.advanceTimersByTimeAsync(500));
+
+      await expect(Promise.resolve(firstConfirm)).resolves.toBe(false);
+      expect(dialog.open).toBe(false);
+
+      let lateConfirm!: boolean | Promise<boolean>;
+      await act(async () => {
+        lateConfirm = staleRunA.confirm!({
+          tool: staleRunA.tool!,
+          args: { item: "late" },
+          target: null,
+        });
+      });
+      await expect(Promise.resolve(lateConfirm)).resolves.toBe(false);
+      expect(dialog.open).toBe(false);
+
+      await staleRunA.resolve({
+        ok: false,
+        message: "Cancelled: the user did not confirm.",
+      });
+      expect(container.querySelector("iframe")?.getAttribute("srcdoc")).toContain("Signal Cabinet");
+      expect(timelineRows()).toEqual([]);
+      expect(container.querySelector(".system-error")).toBeNull();
+      expect(runButton().disabled).toBe(false);
+    } finally {
+      dialogProto.showModal = originalShowModal;
+      dialogProto.close = originalClose;
+    }
   });
 
   it("aborts and ignores a pending tool test on unmount", async () => {
