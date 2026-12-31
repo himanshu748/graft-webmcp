@@ -73,7 +73,11 @@ function isInsideDeclaredSection(element: Element): boolean {
   return Boolean(element.closest(GRAFT_SECTION_SELECTOR));
 }
 
-function visibleDescendantText(element: Element, maxLength: number): string {
+function visibleDescendantText(
+  element: Element,
+  maxLength: number,
+  skipClosedDetails = false,
+): string {
   const parts: string[] = [];
   const stack: Node[] = [element];
   let visited = 0;
@@ -86,6 +90,7 @@ function visibleDescendantText(element: Element, maxLength: number): string {
 
     if (node.nodeType === 3) {
       if (
+        skipClosedDetails &&
         node.parentElement?.tagName === "DETAILS" &&
         !node.parentElement.hasAttribute("open")
       ) {
@@ -100,7 +105,8 @@ function visibleDescendantText(element: Element, maxLength: number): string {
       !isElementVisible(child) ||
       child.hasAttribute("data-graft-ignore") ||
       ["SCRIPT", "STYLE", "TEMPLATE", "NOSCRIPT", "SVG"].includes(child.tagName) ||
-      (child.parentElement?.tagName === "DETAILS" &&
+      (skipClosedDetails &&
+        child.parentElement?.tagName === "DETAILS" &&
         !child.parentElement.hasAttribute("open") &&
         child.tagName !== "SUMMARY")
     ) {
@@ -571,6 +577,17 @@ interface RawDefinitionGroup {
   definitions: Element[];
 }
 
+export interface DefinitionGroupSnapshot {
+  terms: string[];
+  definitions: string[];
+}
+
+export interface ExtractedDefinitionGroups {
+  groups: DefinitionGroupSnapshot[];
+  totalEntries: number;
+  hasDuplicateTerms: boolean;
+}
+
 export interface ExtractedDefinitionList {
   entries: DefinitionEntrySnapshot[];
   hasDuplicateTerms: boolean;
@@ -638,10 +655,9 @@ function parseDefinitionGroups(elements: Element[]): RawDefinitionGroup[] | null
   return groups;
 }
 
-export function extractDefinitionListEntries(
+export function extractDefinitionListGroups(
   dl: HTMLDListElement,
-  maxEntries = MAX_DEFINITION_ENTRIES,
-): ExtractedDefinitionList | null {
+): ExtractedDefinitionGroups | null {
   if (!isVisibleInDocument(dl)) return null;
   if (dl.closest("form") || dl.querySelector("input, select, textarea")) return null;
   if (hasNonWhitespaceDirectText(dl)) return null;
@@ -671,12 +687,12 @@ export function extractDefinitionListEntries(
     rawGroups.push(...parsed);
   }
 
-  const entries: DefinitionEntrySnapshot[] = [];
+  const groups: DefinitionGroupSnapshot[] = [];
   const seenKeys = new Set<string>();
+  let totalEntries = 0;
   let hasDuplicateTerms = false;
 
   for (const group of rawGroups) {
-    if (entries.length >= maxEntries) break;
     const visibleTerms = group.terms.filter(
       (term) => isElementVisible(term) && !term.hasAttribute("data-graft-ignore"),
     );
@@ -686,25 +702,48 @@ export function extractDefinitionListEntries(
     );
     if (visibleTerms.length === 0 || visibleDefinitions.length === 0) continue;
 
-    const definitionTexts: string[] = [];
+    const definitions: string[] = [];
     for (const definition of visibleDefinitions) {
-      const text = visibleDescendantText(definition, MAX_DEFINITION_VALUE_LENGTH);
+      const text = visibleDescendantText(definition, MAX_DEFINITION_VALUE_LENGTH, true);
       if (!text) return null;
-      definitionTexts.push(text);
+      definitions.push(text);
     }
 
+    const terms: string[] = [];
     for (const termElement of visibleTerms) {
-      if (entries.length >= maxEntries) break;
-      const termText = visibleDescendantText(termElement, MAX_DEFINITION_TERM_LENGTH);
+      const termText = visibleDescendantText(termElement, MAX_DEFINITION_TERM_LENGTH, true);
       const key = normalizeDefinitionTermKey(termText);
       if (!termText || !key) return null;
       if (seenKeys.has(key)) hasDuplicateTerms = true;
       else seenKeys.add(key);
-      entries.push({ term: termText, definitions: [...definitionTexts] });
+      terms.push(termText);
+    }
+
+    groups.push({ terms, definitions });
+    totalEntries += terms.length;
+  }
+
+  return { groups, totalEntries, hasDuplicateTerms };
+}
+
+export function extractDefinitionListEntries(
+  dl: HTMLDListElement,
+  maxEntries?: number,
+): ExtractedDefinitionList | null {
+  const extracted = extractDefinitionListGroups(dl);
+  if (!extracted) return null;
+
+  const entries: DefinitionEntrySnapshot[] = [];
+  for (const group of extracted.groups) {
+    for (const term of group.terms) {
+      if (maxEntries !== undefined && entries.length >= maxEntries) {
+        return { entries, hasDuplicateTerms: extracted.hasDuplicateTerms };
+      }
+      entries.push({ term, definitions: group.definitions });
     }
   }
 
-  return { entries, hasDuplicateTerms };
+  return { entries, hasDuplicateTerms: extracted.hasDuplicateTerms };
 }
 
 function snapshotDefinitionLists(root: ParentNode): DefinitionListSnapshot[] {
@@ -721,7 +760,10 @@ function snapshotDefinitionLists(root: ParentNode): DefinitionListSnapshot[] {
     ) {
       continue;
     }
-    const extracted = extractDefinitionListEntries(element as HTMLDListElement);
+    const extracted = extractDefinitionListEntries(
+      element as HTMLDListElement,
+      MAX_DEFINITION_ENTRIES,
+    );
     if (!extracted || extracted.entries.length < 2) continue;
     const selectorInfo = createSelector(element);
     const described = describeSectionLabel(element, "definitions");

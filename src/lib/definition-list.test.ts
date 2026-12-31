@@ -607,4 +607,149 @@ describe("definition-list lookup recipe (R5)", () => {
     expect(adapterSource).toContain("// No exported tool performs a consequential mutation.");
     expect(adapterSource).toContain('"kind": "definition_list"');
   });
+
+  it("keeps snapshots bounded at 100 entries while live lookup and pagination read past 100 entries without many-to-many amplification", async () => {
+    const pairs = Array.from(
+      { length: 101 },
+      (_, index) => `<dt>Term ${index + 1}</dt><dd>Definition ${index + 1}</dd>`,
+    ).join("");
+    const largeDoc = inlineDocument(
+      `<!doctype html><html lang="en"><head><title>Large specs</title></head><body>
+        <main>
+          <h1>Large specs</h1>
+          <h2>Large specs</h2>
+          <dl id="large-specs">${pairs}</dl>
+        </main>
+      </body></html>`,
+      "/large-specs.html",
+    );
+
+    const largeCompile = compileDocument(largeDoc);
+    expect(largeCompile.snapshot.definitionLists[0]?.entries).toHaveLength(100);
+    expect(largeCompile.snapshot.definitionLists[0]?.hasDuplicateTerms).toBe(false);
+
+    const largeTool = requireTool(largeCompile.tools, "lookup_large_specs");
+    expect(largeTool).toMatchObject({ status: "auto", confidence: 100 });
+
+    const lastTerm = await executeTool(largeTool, { term: "Term 101" }, { root: largeDoc });
+    expect(lastTerm.ok).toBe(true);
+    expect(lastTerm.data).toMatchObject({
+      term: "Term 101",
+      found: true,
+      duplicate: false,
+      total: 1,
+      returnedRows: 1,
+      hasMore: false,
+      nextOffset: null,
+      rows: [{ term: "Term 101", definitions: ["Definition 101"] }],
+    });
+
+    const lastPage = await executeTool(largeTool, { offset: 100, limit: 10 }, { root: largeDoc });
+    expect(lastPage.ok).toBe(true);
+    expect(lastPage.data).toMatchObject({
+      total: 101,
+      offset: 100,
+      limit: 10,
+      returnedRows: 1,
+      hasMore: false,
+      nextOffset: null,
+      rows: [{ term: "Term 101", definitions: ["Definition 101"] }],
+    });
+
+    const missing = await executeTool(largeTool, { term: "Term 102" }, { root: largeDoc });
+    expect(missing.ok).toBe(true);
+    expect(missing.data).toMatchObject({
+      term: "Term 102",
+      found: false,
+      duplicate: false,
+      total: 0,
+      rows: [],
+    });
+
+    // Many terms paired to many definitions share the group definitions array rather than cloning M x N.
+    const manyTerms = Array.from({ length: 120 }, (_, i) => `<dt>Alias ${i + 1}</dt>`).join("");
+    const manyDefs = Array.from({ length: 120 }, (_, i) => `<dd>Value ${i + 1}</dd>`).join("");
+    const sharedDoc = inlineDocument(
+      `<!doctype html><html lang="en"><head><title>Shared aliases</title></head><body>
+        <main>
+          <h1>Shared aliases</h1>
+          <h2>Shared aliases</h2>
+          <dl id="shared-aliases">${manyTerms}${manyDefs}</dl>
+        </main>
+      </body></html>`,
+      "/shared-aliases.html",
+    );
+
+    const sharedCompile = compileDocument(sharedDoc);
+    const sharedEntries = sharedCompile.snapshot.definitionLists[0]?.entries ?? [];
+    expect(sharedEntries).toHaveLength(100);
+    expect(sharedEntries[0]?.definitions).toHaveLength(120);
+    expect(sharedEntries[0]?.definitions).toBe(sharedEntries[99]?.definitions);
+
+    const sharedTool = requireTool(sharedCompile.tools, "lookup_shared_aliases");
+    const lastAlias = await executeTool(
+      sharedTool,
+      { term: "Alias 120" },
+      { root: sharedDoc, maxOutputChars: 1_500 },
+    );
+    expect(lastAlias.ok).toBe(true);
+    expect(JSON.stringify(lastAlias).length).toBeLessThanOrEqual(1_500);
+    expect(lastAlias.data).toMatchObject({
+      term: "Alias 120",
+      found: true,
+      duplicate: false,
+      total: 1,
+      returnedRows: 1,
+      hasMore: false,
+      nextOffset: null,
+      truncated: true,
+      rows: [
+        {
+          term: "Alias 120",
+          definitions: Array.from({ length: 10 }, (_, i) => `Value ${i + 1}`),
+        },
+      ],
+    });
+
+    const tailPage = await executeTool(
+      sharedTool,
+      { offset: 115, limit: 10 },
+      { root: sharedDoc, maxOutputChars: 1_500 },
+    );
+    expect(tailPage.ok).toBe(true);
+    expect(JSON.stringify(tailPage).length).toBeLessThanOrEqual(1_500);
+    expect(tailPage.data).toMatchObject({
+      total: 120,
+      offset: 115,
+      limit: 10,
+      returnedRows: 5,
+      hasMore: false,
+      nextOffset: null,
+      truncated: true,
+    });
+    expect(
+      (tailPage.data?.rows as Array<{ term: string }>).map((row) => row.term),
+    ).toEqual(["Alias 116", "Alias 117", "Alias 118", "Alias 119", "Alias 120"]);
+  });
+
+  it("limits closed-details text skipping to definition lists without altering section groups", () => {
+    const sectionDoc = inlineDocument(
+      `<!doctype html><html lang="en"><head><title>Section details</title></head><body>
+        <main id="surface">
+          <section id="cap-one" data-graft-section="capability">
+            <h2>First capability</h2>
+            <div data-field="summary">Visible <details><summary>More</summary><span>Nested detail</span></details></div>
+          </section>
+          <section id="cap-two" data-graft-section="capability">
+            <h2>Second capability</h2>
+            <p data-field="summary">Plain summary.</p>
+          </section>
+        </main>
+      </body></html>`,
+      "/section-details.html",
+    );
+
+    const compiled = compileDocument(sectionDoc);
+    expect(compiled.snapshot.sectionGroups[0]?.sections[0]?.summary).toContain("Nested detail");
+  });
 });

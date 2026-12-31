@@ -796,8 +796,9 @@ function dedupeEquivalentTools(tools: GraftTool[]): GraftTool[] {
       tool.recipe,
       tool.action,
       Object.keys(tool.inputSchema?.properties ?? {}).sort().join(","),
-      tool.recipe === "R8" || tool.recipe === "R5" ? tool.selector : "",
+      tool.recipe === "R8" ? tool.selector : "",
       tool.recipe === "R8" ? JSON.stringify(tool.binding) : "",
+      tool.recipe === "R5" ? tool.selector : "",
     ].join("|");
     const existing = byShape.get(shape);
     if (!existing) {

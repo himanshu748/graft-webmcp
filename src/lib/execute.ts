@@ -12,10 +12,11 @@ import {
 } from "./dom-utils";
 import {
   deriveSnapshot,
-  extractDefinitionListEntries,
+  extractDefinitionListGroups,
   extractTableRowFields,
   normalizeDefinitionTermKey,
   snapshotElementRow,
+  type DefinitionGroupSnapshot,
 } from "./snapshot";
 import { validateToolArguments } from "./validation";
 import type {
@@ -144,12 +145,52 @@ function compactJsonValue(value: JsonValue): JsonValue {
   return value;
 }
 
-function compactJsonRecord(value: Record<string, JsonValue>): Record<string, JsonValue> {
+function compactJsonRecord(
+  value: Readonly<Record<string, JsonValue>>,
+): Record<string, JsonValue> {
   return Object.fromEntries(
     Object.entries(value)
       .slice(0, 24)
       .map(([key, item]) => [key, compactJsonValue(item)]),
   );
+}
+
+function exceedsBudget(
+  value: JsonValue | Readonly<Record<string, JsonValue>>,
+  budget: number,
+  used: { chars: number },
+): boolean {
+  if (typeof value === "string") {
+    used.chars += value.length + 2;
+    return used.chars > budget;
+  }
+  if (Array.isArray(value)) {
+    used.chars += 2;
+    if (used.chars > budget) return true;
+    for (const item of value) {
+      if (exceedsBudget(item, budget, used)) return true;
+    }
+    return false;
+  }
+  if (value && typeof value === "object") {
+    used.chars += 2;
+    if (used.chars > budget) return true;
+    for (const [key, item] of Object.entries(value)) {
+      used.chars += key.length + 3;
+      if (used.chars > budget || exceedsBudget(item, budget, used)) return true;
+    }
+    return false;
+  }
+  used.chars += String(value).length;
+  return used.chars > budget;
+}
+
+function exceedsRowsBudget(rows: readonly PaginatedRowLike[], budget: number): boolean {
+  const used = { chars: 2 };
+  for (const row of rows) {
+    if (exceedsBudget(row.fields, budget, used)) return true;
+  }
+  return false;
 }
 
 /**
@@ -192,7 +233,6 @@ function paginatedContentResult(
   extra: Record<string, JsonValue> = {},
   supportsOffset = true,
 ): ToolExecutionResult {
-  const fullRows = page.rows.map((row) => asJsonValue(row.fields));
   const makeResult = (rows: JsonValue[], truncated: boolean): ToolExecutionResult => {
     const returnedRows = rows.length;
     const remaining = Math.max(0, page.total - page.offset - returnedRows);
@@ -221,11 +261,16 @@ function paginatedContentResult(
     };
   };
   const fits = (result: ToolExecutionResult) => JSON.stringify(result).length <= maxChars;
-  const full = makeResult(fullRows, false);
-  if (fits(full)) return full;
+  if (!exceedsRowsBudget(page.rows, maxChars)) {
+    const fullRows = page.rows.map((row) => asJsonValue(row.fields));
+    const full = makeResult(fullRows, false);
+    if (fits(full)) return full;
+  }
 
   // Compaction can omit fields and rows. Rebuild metadata after every omission.
-  const compactRows = fullRows.slice(0, 10).map(compactJsonValue);
+  const compactRows: JsonValue[] = page.rows
+    .slice(0, 10)
+    .map((row) => compactJsonRecord(row.fields));
   for (;;) {
     const compact = makeResult(compactRows, true);
     if (fits(compact)) return compact;
@@ -569,6 +614,40 @@ function tableItemResult(
   );
 }
 
+function sliceDefinitionGroups(
+  groups: readonly DefinitionGroupSnapshot[],
+  total: number,
+  args: Record<string, unknown>,
+): PaginatedRows<PaginatedRowLike> {
+  const offset = numberArgument(args.offset, 0, 0, Math.max(0, total));
+  const limit = numberArgument(args.limit, 10, 1, 25);
+  const rows: PaginatedRowLike[] = [];
+  let skipped = 0;
+
+  for (const group of groups) {
+    if (rows.length >= limit) break;
+    const remainingToSkip = offset - skipped;
+    if (remainingToSkip >= group.terms.length) {
+      skipped += group.terms.length;
+      continue;
+    }
+    const startIndex = Math.max(0, remainingToSkip);
+    skipped += startIndex;
+    for (let index = startIndex; index < group.terms.length && rows.length < limit; index += 1) {
+      const term = group.terms[index];
+      if (term === undefined) continue;
+      rows.push({
+        fields: {
+          term,
+          definitions: group.definitions,
+        },
+      });
+    }
+  }
+
+  return { rows, total, offset, limit };
+}
+
 function definitionListResult(
   tool: GraftTool,
   args: Record<string, unknown>,
@@ -580,31 +659,30 @@ function definitionListResult(
       `Tool “${tool.name}” is stale: its selector no longer resolves to a definition list.`,
     );
   }
-  const extracted = extractDefinitionListEntries(target as HTMLDListElement);
+  const extracted = extractDefinitionListGroups(target as HTMLDListElement);
   if (!extracted) {
     throw new Error(
       `Tool “${tool.name}” is stale: its definition list is hidden or no longer well formed.`,
     );
   }
 
-  const allRows = extracted.entries.map((entry) => {
-    const fields: Record<string, JsonValue> = {
-      term: entry.term,
-      definitions: entry.definitions,
-    };
-    return { term: entry.term, fields };
-  });
-
   if (args.term === undefined) {
-    const page = paginate(allRows, args);
+    const page = sliceDefinitionGroups(extracted.groups, extracted.totalEntries, args);
     return paginatedContentResult(tool.name, page, maxChars);
   }
 
   const requestedTerm = normalizeWhitespace(args.term);
   const requestedKey = normalizeDefinitionTermKey(requestedTerm);
-  const matches = requestedKey
-    ? allRows.filter((row) => normalizeDefinitionTermKey(row.term) === requestedKey)
-    : [];
+  const matches: Array<{ term: string; definitions: string[] }> = [];
+  if (requestedKey) {
+    for (const group of extracted.groups) {
+      for (const term of group.terms) {
+        if (normalizeDefinitionTermKey(term) === requestedKey) {
+          matches.push({ term, definitions: group.definitions });
+        }
+      }
+    }
+  }
 
   if (matches.length === 0) {
     const limit = numberArgument(args.limit, 10, 1, 25);
@@ -627,7 +705,19 @@ function definitionListResult(
   }
 
   const duplicate = matches.length > 1;
-  const page = paginate(matches, args);
+  const offset = numberArgument(args.offset, 0, 0, Math.max(0, matches.length));
+  const limit = numberArgument(args.limit, 10, 1, 25);
+  const page: PaginatedRows<PaginatedRowLike> = {
+    rows: matches.slice(offset, offset + limit).map((entry) => ({
+      fields: {
+        term: entry.term,
+        definitions: entry.definitions,
+      },
+    })),
+    total: matches.length,
+    offset,
+    limit,
+  };
   const label = duplicate
     ? `${tool.name} (term “${requestedTerm}”, ${matches.length} duplicate entries)`
     : `${tool.name} (term “${requestedTerm}”)`;
