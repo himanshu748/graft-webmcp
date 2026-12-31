@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="An original offline sample listing of precision hand tools with local anchor pagination links for Graft.">
+  <link rel="icon" href="data:,">
+  <title>Harbor Bench | Precision hand tools</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --canvas: #ece9e1; --surface: #f7f5ef; --surface-strong: #ddd8cc;
+      --ink: #1e1d1a; --muted: #5a574f; --line: #9a9486;
+      --accent: #b84a27; --accent-ink: #faf8f2; --focus: #1e1d1a; --radius: 4px;
+      font-family: Arial, Helvetica, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body { margin: 0; min-width: 320px; background: var(--canvas); color: var(--ink); font-size: 16px; line-height: 1.5; }
+    a { color: inherit; }
+    :focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
+    .shell { width: min(100% - 32px, 1120px); margin-inline: auto; }
+    .site-head { min-height: 60px; display: flex; align-items: center; justify-content: space-between; gap: 20px; border-bottom: 1px solid var(--line); }
+    .brand { display: inline-flex; align-items: center; gap: 10px; font-family: "Courier New", monospace; font-size: 0.84rem; font-weight: 700; letter-spacing: 0.08em; text-decoration: none; text-transform: uppercase; }
+    .brand-mark { display: grid; width: 28px; height: 28px; place-items: center; border-radius: var(--radius); background: var(--ink); color: var(--surface); font-weight: 800; }
+    .site-head nav { display: flex; gap: 20px; font-size: 0.88rem; font-weight: 700; }
+    .site-head nav a { text-decoration: none; }
+    .site-head nav a:hover { text-decoration: underline; text-underline-offset: 3px; }
+    .intro { padding-block: 36px 28px; border-bottom: 1px solid var(--line); }
+    .eyebrow, .product-category { margin: 0 0 8px; color: var(--accent); font-family: "Courier New", monospace; font-size: 0.74rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
+    h1 { margin: 0; font-size: clamp(2.2rem, 5vw, 3.8rem); letter-spacing: -0.04em; line-height: 1; }
+    .intro > p:last-child { max-width: 58ch; margin: 14px 0 0; color: var(--muted); }
+    .listing-section { padding-block: 34px 48px; }
+    .listing-header { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin-bottom: 20px; }
+    .listing-header h2 { margin: 0; font-size: clamp(1.4rem, 3vw, 2rem); letter-spacing: -0.03em; }
+    .listing-header p, .pagination-summary { margin: 0; color: var(--muted); font-family: "Courier New", monospace; font-size: 0.8rem; }
+    .product-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; padding: 1px; background: var(--line); }
+    .product { display: flex; flex-direction: column; min-width: 0; padding: 22px; background: var(--surface); scroll-margin-top: 20px; }
+    .product:target { background: var(--surface-strong); box-shadow: inset 4px 0 0 var(--accent); }
+    .product h3 { margin: 0; font-size: 1.35rem; letter-spacing: -0.025em; line-height: 1.15; }
+    .product-summary { margin: 10px 0 18px; color: var(--muted); font-size: 0.95rem; }
+    .price-line { margin-top: auto; padding-top: 12px; border-top: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; gap: 12px; font-family: "Courier New", monospace; font-weight: 700; }
+    .stock { color: var(--muted); font-size: 0.8rem; }
+    .pagination { margin-top: 24px; padding-top: 18px; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; }
+    .pagination-list { margin: 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 8px; }
+    .pagination-list a { display: inline-flex; min-width: 40px; min-height: 40px; padding: 0 12px; align-items: center; justify-content: center; border: 1px solid var(--ink); border-radius: var(--radius); background: var(--surface); font-family: "Courier New", monospace; font-size: 0.84rem; font-weight: 700; text-decoration: none; }
+    .pagination-list a:hover { background: var(--surface-strong); }
+    .pagination-list a[aria-current="page"] { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); }
+    footer { padding-block: 20px 28px; border-top: 1px solid var(--line); color: var(--muted); font-size: 0.82rem; }
+    @media (max-width: 720px) {
+      .shell { width: min(100% - 24px, 1120px); }
+      .listing-header, .pagination { flex-direction: column; align-items: flex-start; gap: 8px; }
+      .product-list { grid-template-columns: 1fr; }
+    }
+    @media (prefers-color-scheme: dark) {
+      :root { --canvas: #1a1917; --surface: #252420; --surface-strong: #32302a; --ink: #efede6; --muted: #bcb8ad; --line: #68645a; --accent: #e5704a; --accent-ink: #1a1917; --focus: #e5704a; }
+    }
+    @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+  </style>
+</head>
+<body>
+  <header class="site-head shell">
+    <a class="brand" href="#top" aria-label="Harbor Bench home"><span class="brand-mark" aria-hidden="true">HB</span>Harbor Bench</a>
+    <nav aria-label="Primary navigation"><a href="#listing">Products</a><a href="#listing-pagination">Pagination</a></nav>
+  </header>
+
+  <main id="top">
+    <section class="intro shell" aria-labelledby="page-title">
+      <p class="eyebrow">Workshop instruments</p>
+      <h1 id="page-title">Precision hand tools.</h1>
+      <p>Six original bench tools in a single offline listing with local anchor pagination links for two-item slices.</p>
+    </section>
+
+    <section class="listing-section shell" id="listing" aria-labelledby="listing-title">
+      <div class="listing-header">
+        <h2 id="listing-title">Bench tools</h2>
+        <p><data value="6">6</data> offline products · local 2-item slices</p>
+      </div>
+
+      <div class="product-list" id="product-listing" role="list" aria-labelledby="listing-title">
+        <article class="product" id="p1" data-product-id="p1" role="listitem">
+          <p class="product-category" data-field="category">Measuring</p>
+          <h3>Brass Caliper 150</h3>
+          <p class="product-summary" data-field="summary">Vernier jaw caliper with etched millimeter and inch scales.</p>
+          <div class="price-line"><data data-field="price" value="64">$64</data><span class="stock" data-field="availability">In stock</span></div>
+        </article>
+
+        <article class="product" id="p2" data-product-id="p2" role="listitem">
+          <p class="product-category" data-field="category">Layout</p>
+          <h3>Ash Marking Gauge</h3>
+          <p class="product-summary" data-field="summary">Hardened steel scribe bar with a knurled brass lock screw.</p>
+          <div class="price-line"><data data-field="price" value="48">$48</data><span class="stock" data-field="availability">In stock</span></div>
+        </article>
+
+        <article class="product" id="p3" data-product-id="p3" role="listitem">
+          <p class="product-category" data-field="category">Layout</p>
+          <h3>Bevel Try Square</h3>
+          <p class="product-summary" data-field="summary">Ground tool-steel blade pinned squarely into an anodized stock.</p>
+          <div class="price-line"><data data-field="price" value="52">$52</data><span class="stock" data-field="availability">In stock</span></div>
+        </article>
+
+        <article class="product" id="p4" data-product-id="p4" role="listitem">
+          <p class="product-category" data-field="category">Shaping</p>
+          <h3>Pocket Block Plane</h3>
+          <p class="product-summary" data-field="summary">Low-angle cast-iron body fitted with a thick high-carbon iron.</p>
+          <div class="price-line"><data data-field="price" value="112">$112</data><span class="stock" data-field="availability">Low stock</span></div>
+        </article>
+
+        <article class="product" id="p5" data-product-id="p5" role="listitem">
+          <p class="product-category" data-field="category">Shaping</p>
+          <h3>Double-Cut Rasp 200</h3>
+          <p class="product-summary" data-field="summary">Hand-stitched medium teeth for clean curves and tenon shoulders.</p>
+          <div class="price-line"><data data-field="price" value="39">$39</data><span class="stock" data-field="availability">In stock</span></div>
+        </article>
+
+        <article class="product" id="p6" data-product-id="p6" role="listitem">
+          <p class="product-category" data-field="category">Workholding</p>
+          <h3>Bench Holdfast Pair</h3>
+          <p class="product-summary" data-field="summary">Forged spring-steel clamps sized for standard 19 mm bench holes.</p>
+          <div class="price-line"><data data-field="price" value="84">$84</data><span class="stock" data-field="availability">In stock</span></div>
+        </article>
+      </div>
+
+      <nav class="pagination" id="listing-pagination" aria-label="Product listing pagination">
+        <p class="pagination-summary">Local anchor slices across all 6 offline products (2 per slice)</p>
+        <ul class="pagination-list">
+          <li><a href="#p1" rel="prev" aria-label="Previous, products 1 to 2">Previous</a></li>
+          <li><a href="#p1" aria-label="Page 1, products 1 to 2">1</a></li>
+          <li><a href="#p3" aria-current="page" aria-label="Page 2, products 3 to 4">2</a></li>
+          <li><a href="#p5" aria-label="Page 3, products 5 to 6">3</a></li>
+          <li><a href="#p5" rel="next" aria-label="Next, products 5 to 6">Next</a></li>
+        </ul>
+      </nav>
+    </section>
+  </main>
+
+  <footer class="shell">Original offline sample fixture for Graft. Products and prices are fictional; pagination links jump to local sections in this document.</footer>
+</body>
+</html>
