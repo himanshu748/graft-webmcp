@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Headerless Tables Edge Case Fixture</title>
+</head>
+<body>
+  <main>
+    <h1>Headerless table edge cases</h1>
+    <p>Synthetic offline fixture with only headerless tables.</p>
+
+    <table id="plain-schedule">
+      <tbody>
+        <tr>
+          <td>North bay</td>
+          <td>08:00</td>
+          <td>Open</td>
+        </tr>
+        <tr>
+          <td>South bay</td>
+          <td>14:00</td>
+          <td>Closed</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <table id="bare-rows">
+      <tr>
+        <td>Note A</td>
+        <td>No thead or th elements</td>
+      </tr>
+      <tr>
+        <td>Note B</td>
+        <td>Should not emit a table tool</td>
+      </tr>
+    </table>
+  </main>
+</body>
+</html>

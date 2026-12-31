@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Table Colspan Edge Cases Fixture</title>
+</head>
+<body>
+  <main>
+    <h1>Table colspan edge cases</h1>
+    <p>Synthetic offline fixture for control and colspan table extraction.</p>
+
+    <section class="control-table" aria-labelledby="control-heading">
+      <h2 id="control-heading">Standard units control</h2>
+      <table id="standard-units">
+        <caption>Standard units</caption>
+        <thead>
+          <tr>
+            <th scope="col">Unit ID</th>
+            <th scope="col">Name</th>
+            <th scope="col">Owner</th>
+            <th scope="col">Price</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th scope="row">UN-101</th>
+            <td>Patch Cable</td>
+            <td>Priya</td>
+            <td>$18</td>
+          </tr>
+          <tr>
+            <th scope="row">UN-102</th>
+            <td>Field Mic</td>
+            <td>Devon</td>
+            <td>$64</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section class="body-colspan-table" aria-labelledby="body-colspan-heading">
+      <h2 id="body-colspan-heading">Body colspan rows</h2>
+      <table id="bundle-offers">
+        <caption>Bundle offers</caption>
+        <thead>
+          <tr>
+            <th scope="col">Name</th>
+            <th scope="col">Owner</th>
+            <th scope="col">Price</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Bench Stand</td>
+            <td>Elena</td>
+            <td>$25</td>
+          </tr>
+          <tr>
+            <td colspan="2">Shared bundle</td>
+            <td>$42</td>
+          </tr>
+          <tr>
+            <td>Adapter Pack</td>
+            <td colspan="2">Internal loan</td>
+          </tr>
+          <tr>
+            <td colspan="3">Seasonal clearance note</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section class="header-colspan-table" aria-labelledby="header-colspan-heading">
+      <h2 id="header-colspan-heading">Header colspan columns</h2>
+      <table id="grouped-packages">
+        <caption>Grouped packages</caption>
+        <thead>
+          <tr>
+            <th scope="col" colspan="2">Contact</th>
+            <th scope="col">Price</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Ada</td>
+            <td>North Desk</td>
+            <td>$55</td>
+          </tr>
+          <tr>
+            <td colspan="2">Shared Desk</td>
+            <td>$90</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+  </main>
+</body>
+</html>
