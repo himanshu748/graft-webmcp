@@ -10,7 +10,7 @@ import {
   sanitizePageText,
   throwIfAborted,
 } from "./dom-utils";
-import { deriveSnapshot, snapshotElementRow } from "./snapshot";
+import { deriveSnapshot, extractTableRowFields, snapshotElementRow } from "./snapshot";
 import { validateToolArguments } from "./validation";
 import type {
   LiveSearchRequest,
@@ -499,17 +499,9 @@ function collectionItemResult(
 
 function tableRows(tool: GraftTool, target: Element): SnapshotRow[] {
   if (tool.binding.kind !== "table" || target.tagName !== "TABLE") return [];
-  const table = target as HTMLTableElement;
-  const headerRow = [...table.rows].find((row) => row.querySelector("th"));
-  return [...table.rows]
-    .filter((row) => row !== headerRow && row.cells.length > 0 && isElementVisible(row))
-    .map((row) => {
-      const fields: Record<string, string> = {};
-      for (const column of tool.binding.kind === "table" ? tool.binding.columns : []) {
-        fields[column.key] = normalizeWhitespace(row.cells[column.index]?.textContent);
-      }
-      return { fields, text: Object.values(fields).join(" · ") };
-    });
+  return extractTableRowFields(target as HTMLTableElement, tool.binding.columns, {
+    visibleOnly: true,
+  }).map((fields) => ({ fields, text: Object.values(fields).join(" · ") }));
 }
 
 function filterTableRows(
