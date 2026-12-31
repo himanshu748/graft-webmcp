@@ -10,7 +10,7 @@ import {
   sanitizePageText,
   throwIfAborted,
 } from "./dom-utils";
-import { deriveSnapshot, extractTableRows, snapshotElementRow } from "./snapshot";
+import { deriveSnapshot, extractTableRowFields, snapshotElementRow } from "./snapshot";
 import { validateToolArguments } from "./validation";
 import type {
   LiveSearchRequest,
@@ -499,9 +499,9 @@ function collectionItemResult(
 
 function tableRows(tool: GraftTool, target: Element): SnapshotRow[] {
   if (tool.binding.kind !== "table" || target.tagName !== "TABLE") return [];
-  return extractTableRows(target as HTMLTableElement, tool.binding.columns, {
+  return extractTableRowFields(target as HTMLTableElement, tool.binding.columns, {
     visibleOnly: true,
-  });
+  }).map((fields) => ({ fields, text: Object.values(fields).join(" · ") }));
 }
 
 function filterTableRows(

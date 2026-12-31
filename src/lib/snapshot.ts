@@ -38,8 +38,8 @@ const MAX_GRAFT_SECTION_PARENTS = 24;
 const MAX_GRAFT_SECTION_GROUPS = 6;
 const MAX_SECTION_TEXT_NODES = 800;
 const MAX_VISIBILITY_ANCESTOR_STEPS = 100;
-const MAX_TABLE_COLSPAN = 1_000;
 const MAX_TABLE_CELL_NODES = 800;
+const TABLE_BOUNDARY_TAGS = new Set(["TABLE", "CAPTION", "TR", "TD", "TH"]);
 
 interface CollectionCandidate {
   chrome: boolean;
@@ -371,24 +371,30 @@ function uniqueColumnKey(label: string, used: Set<string>, index: number): strin
   return key;
 }
 
-function cellColSpan(cell: HTMLTableCellElement): number {
-  const raw = cell.colSpan;
-  if (!Number.isFinite(raw) || raw < 1) return 1;
-  return Math.min(Math.trunc(raw), MAX_TABLE_COLSPAN);
+function findTableHeaderRow(table: HTMLTableElement): HTMLTableRowElement | null {
+  for (const row of table.rows) {
+    for (const cell of row.cells) {
+      if (cell.tagName === "TH") return row;
+    }
+  }
+  return null;
 }
 
-function tableCellText(cell: HTMLTableCellElement | undefined): string {
-  if (!cell) return "";
+function tableCellText(cell: HTMLTableCellElement): string {
   if (!cell.querySelector("table")) return cell.textContent ?? "";
 
   const parts: string[] = [];
-  const stack: Node[] = [];
+  const stack: Array<Node | " "> = [];
   if (cell.firstChild) stack.push(cell.firstChild);
   let visited = 0;
 
   while (stack.length > 0 && visited < MAX_TABLE_CELL_NODES) {
     const node = stack.pop();
     if (!node) continue;
+    if (typeof node === "string") {
+      parts.push(node);
+      continue;
+    }
     visited += 1;
     if (node.nextSibling) stack.push(node.nextSibling);
 
@@ -400,7 +406,14 @@ function tableCellText(cell: HTMLTableCellElement | undefined): string {
     const child = node as Element;
     if (child.tagName === "TABLE") {
       parts.push(" ");
+      if (findTableHeaderRow(child as HTMLTableElement)) continue;
+      stack.push(" ");
+      if (child.firstChild) stack.push(child.firstChild);
       continue;
+    }
+    if (TABLE_BOUNDARY_TAGS.has(child.tagName)) {
+      parts.push(" ");
+      stack.push(" ");
     }
     if (child.firstChild) stack.push(child.firstChild);
   }
@@ -408,19 +421,32 @@ function tableCellText(cell: HTMLTableCellElement | undefined): string {
   return parts.join("");
 }
 
-function directTableRows(table: HTMLTableElement): HTMLTableRowElement[] {
-  return [...table.rows].filter((row) => row.closest("table") === table);
+function columnRanges(
+  columns: readonly TableColumnSnapshot[],
+  headerRow: HTMLTableRowElement | null,
+): Array<{ start: number; end: number }> {
+  const headerSpans = new Map<number, number>();
+  if (headerRow) {
+    let index = 0;
+    for (const cell of headerRow.cells) {
+      const span = Math.max(1, cell.colSpan || 1);
+      headerSpans.set(index, span);
+      index += span;
+    }
+  }
+  return columns.map((column, i) => {
+    const nextStart = columns[i + 1]?.index;
+    const fallbackSpan =
+      nextStart !== undefined && nextStart > column.index ? nextStart - column.index : 1;
+    const span = headerSpans.get(column.index) ?? fallbackSpan;
+    const rawEnd = column.index + span;
+    const end =
+      nextStart !== undefined && nextStart > column.index ? Math.min(rawEnd, nextStart) : rawEnd;
+    return { start: column.index, end };
+  });
 }
 
-export function findTableHeaderRow(table: HTMLTableElement): HTMLTableRowElement | null {
-  return (
-    directTableRows(table).find((row) =>
-      [...row.cells].some((cell) => cell.tagName === "TH"),
-    ) ?? null
-  );
-}
-
-export function extractTableRows(
+export function extractTableRowFields(
   table: HTMLTableElement,
   columns: readonly TableColumnSnapshot[],
   options: {
@@ -429,35 +455,45 @@ export function extractTableRows(
     visibleOnly?: boolean;
     formatCell?: (text: string) => string;
   } = {},
-): SnapshotRow[] {
-  const maxColumnIndex = columns.reduce((max, column) => Math.max(max, column.index), -1);
-  if (maxColumnIndex < 0) return [];
-
+): Array<Record<string, string>> {
+  if (columns.length === 0) return [];
   const headerRow =
     options.headerRow === undefined ? findTableHeaderRow(table) : options.headerRow;
+  const ranges = columnRanges(columns, headerRow);
   const formatCell = options.formatCell ?? ((text: string) => normalizeWhitespace(text));
-  let rows = directTableRows(table).filter((row) => row !== headerRow && row.cells.length > 0);
-  if (options.visibleOnly) {
-    rows = rows.filter((row) => isElementVisible(row));
-  }
-  if (options.maxRows !== undefined) {
-    rows = rows.slice(0, options.maxRows);
+
+  const rows: HTMLTableRowElement[] = [];
+  for (const row of table.rows) {
+    if (row === headerRow || row.cells.length === 0) continue;
+    if (options.visibleOnly && !isElementVisible(row)) continue;
+    rows.push(row);
+    if (options.maxRows !== undefined && rows.length >= options.maxRows) break;
   }
 
   return rows.map((row) => {
-    const cellsByColumn = new Map<number, HTMLTableCellElement>();
-    let columnIndex = 0;
+    const partsByColumn: string[][] = columns.map(() => []);
+    let cellStart = 0;
+    let colCursor = 0;
     for (const cell of row.cells) {
-      if (columnIndex > maxColumnIndex) break;
-      cellsByColumn.set(columnIndex, cell);
-      columnIndex += cellColSpan(cell);
+      while (colCursor < ranges.length) {
+        const candidate = ranges[colCursor];
+        if (!candidate || candidate.end > cellStart) break;
+        colCursor += 1;
+      }
+      const range = ranges[colCursor];
+      if (!range) break;
+      if (cellStart >= range.start) {
+        const text = tableCellText(cell);
+        if (text) partsByColumn[colCursor]?.push(text);
+      }
+      cellStart += Math.max(1, cell.colSpan || 1);
     }
 
     const fields: Record<string, string> = {};
-    for (const column of columns) {
-      fields[column.key] = formatCell(tableCellText(cellsByColumn.get(column.index)));
-    }
-    return { fields, text: Object.values(fields).filter(Boolean).join(" · ") };
+    columns.forEach((column, i) => {
+      fields[column.key] = formatCell((partsByColumn[i] ?? []).join(" "));
+    });
+    return fields;
   });
 }
 
@@ -474,7 +510,7 @@ function tableColumns(table: HTMLTableElement): {
     const index = columnIndex;
     const label = sanitizePageText(tableCellText(cell), 80) || `Column ${index + 1}`;
     columns.push({ key: uniqueColumnKey(label, used, index), label, index });
-    columnIndex += cellColSpan(cell);
+    columnIndex += Math.max(1, cell.colSpan || 1);
   }
   return { columns, headerRow };
 }
@@ -484,11 +520,14 @@ function snapshotTableRows(
   columns: TableColumnSnapshot[],
   headerRow: HTMLTableRowElement,
 ): SnapshotRow[] {
-  return extractTableRows(table, columns, {
+  return extractTableRowFields(table, columns, {
     headerRow,
     maxRows: MAX_SNAPSHOT_ROWS,
     formatCell: (text) => sanitizePageText(text, 300),
-  });
+  }).map((fields) => ({
+    fields,
+    text: Object.values(fields).filter(Boolean).join(" · "),
+  }));
 }
 
 function snapshotTables(root: ParentNode): TableSnapshot[] {

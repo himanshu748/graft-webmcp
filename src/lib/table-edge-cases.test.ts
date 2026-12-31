@@ -93,7 +93,7 @@ describe("table edge-case fixtures", () => {
       { key: "price", label: "Price", index: 2 },
     ]);
     const expectedPackages = [
-      { contact: "Ada", price: "$55" },
+      { contact: "Ada North Desk", price: "$55" },
       { contact: "Shared Desk", price: "$90" },
     ];
     expect(compilation.snapshot.tables[2]?.rows.map((row) => row.fields)).toEqual(expectedPackages);
@@ -103,6 +103,13 @@ describe("table edge-case fixtures", () => {
 
     const filteredPackages = await executeTool(listPackages, { price: "$55" }, { root: document });
     expect(filteredPackages.data).toMatchObject({ total: 1, rows: [expectedPackages[0]] });
+
+    const filteredByDesk = await executeTool(
+      listPackages,
+      { contact: "North Desk" },
+      { root: document },
+    );
+    expect(filteredByDesk.data).toMatchObject({ total: 1, rows: [expectedPackages[0]] });
   });
 
   it("ignores headerless wrapper tables and isolates nested table rows", async () => {
@@ -144,16 +151,31 @@ describe("table edge-case fixtures", () => {
     const expectedOrders = [
       { order_id: "ORD-101", summary: "Priority shipment", total: "$140" },
       { order_id: "ORD-102", summary: "Standard shipment", total: "$65" },
+      { order_id: "ORD-103", summary: "Express Dock 4", total: "$95" },
     ];
     expect(compilation.snapshot.tables[1]?.rows.map((row) => row.fields)).toEqual(expectedOrders);
 
     const ordersResult = await executeTool(listOrders, {}, { root: document });
-    expect(ordersResult.data).toMatchObject({ total: 2, rows: expectedOrders });
+    expect(ordersResult.data).toMatchObject({ total: 3, rows: expectedOrders });
     expect(JSON.stringify(ordersResult.data?.rows)).not.toContain("Sensor Probe");
     expect(JSON.stringify(ordersResult.data?.rows)).not.toContain("Mount Bracket");
 
     const orderDetail = await executeTool(getOrder, { order_id: "ORD-101" }, { root: document });
     expect(orderDetail.data).toMatchObject({ row: expectedOrders[0], key: "ORD-101" });
+
+    const headerlessNestedOrder = await executeTool(
+      getOrder,
+      { order_id: "ORD-103" },
+      { root: document },
+    );
+    expect(headerlessNestedOrder.data).toMatchObject({ row: expectedOrders[2], key: "ORD-103" });
+
+    const filteredHeaderlessOrder = await executeTool(
+      listOrders,
+      { summary: "Dock 4" },
+      { root: document },
+    );
+    expect(filteredHeaderlessOrder.data).toMatchObject({ total: 1, rows: [expectedOrders[2]] });
 
     const listLineItems = requireTool(compilation.tools, "list_line_items");
     const expectedLineItems = [
@@ -221,13 +243,29 @@ describe("table edge-case fixtures", () => {
               </tr>
             </tbody>
           </table>
+          <table id="trailing-header-span">
+            <caption>Trailing spans</caption>
+            <thead>
+              <tr>
+                <th>Item</th>
+                <th colspan="2">Contact</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Kit</td>
+                <td>Ada</td>
+                <td>North Desk</td>
+              </tr>
+            </tbody>
+          </table>
         </main>
       </body></html>`,
       "/bounded-colspan.html",
     );
 
     const compilation = compileDocument(document);
-    expect(compilation.snapshot.tables).toHaveLength(2);
+    expect(compilation.snapshot.tables).toHaveLength(3);
     expect(compilation.snapshot.tables[1]?.columns).toHaveLength(2);
 
     const expectedBounded = [
@@ -246,6 +284,16 @@ describe("table edge-case fixtures", () => {
     expect(wideHeaderResult.data).toMatchObject({
       total: 1,
       rows: [{ primary: "Lead", tail: "End" }],
+    });
+
+    const listTrailingSpans = requireTool(compilation.tools, "list_trailing_spans");
+    expect(compilation.snapshot.tables[2]?.rows.map((row) => row.fields)).toEqual([
+      { item: "Kit", contact: "Ada North Desk" },
+    ]);
+    const trailingSpanResult = await executeTool(listTrailingSpans, {}, { root: document });
+    expect(trailingSpanResult.data).toMatchObject({
+      total: 1,
+      rows: [{ item: "Kit", contact: "Ada North Desk" }],
     });
   });
 });
