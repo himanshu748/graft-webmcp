@@ -12,6 +12,7 @@ import { basename, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { JSDOM } from "jsdom";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { inspectTool } from "../api/verify";
 
 const repositoryRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const cliPath = join(repositoryRoot, "scripts/build-adapter-from-html.ts");
@@ -498,6 +499,19 @@ describe("HTML adapter review overlay", { timeout: CLI_TEST_TIMEOUT_MS }, () => 
           readOnlyHint: true,
           untrustedContentHint: true,
         });
+      }
+      for (const descriptor of descriptors.values()) {
+        const finding = inspectTool(
+          {
+            name: descriptor.name,
+            description: descriptor.description,
+            inputSchema: descriptor.inputSchema,
+            annotations: descriptor.annotations ?? null,
+          },
+          { inputSchema: true, annotations: true },
+        );
+        expect(finding.issues, descriptor.name).toEqual([]);
+        expect(finding.warnings, descriptor.name).toEqual([]);
       }
 
       await descriptors.get("add_to_demo_cart")?.execute({

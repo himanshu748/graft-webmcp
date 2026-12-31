@@ -13,6 +13,12 @@ export interface Check {
 export interface ToolFinding {
   name: string;
   issues: string[];
+  warnings: string[];
+}
+
+export interface ToolWarning {
+  name: string;
+  warnings: string[];
 }
 
 const NAME_LIMIT = 30;
@@ -32,6 +38,7 @@ export function inspectTool(
   exposes: { inputSchema: boolean; annotations: boolean },
 ): ToolFinding {
   const issues: string[] = [];
+  const warnings: string[] = [];
   if (!tool.name) issues.push("has no name");
   if (tool.name.length > NAME_LIMIT) issues.push(`name is ${tool.name.length} chars, over ${NAME_LIMIT}`);
   if (!/^[a-z][a-z0-9_]*$/.test(tool.name)) issues.push("name is not lowercase snake_case");
@@ -60,10 +67,19 @@ export function inspectTool(
     }
   }
 
-  if (exposes.annotations && (!tool.annotations || tool.annotations.readOnlyHint === undefined)) {
-    issues.push("does not declare readOnlyHint, so a client cannot tell whether it mutates");
+  if (exposes.annotations) {
+    if (!tool.annotations || tool.annotations.readOnlyHint === undefined) {
+      issues.push("does not declare readOnlyHint, so a client cannot tell whether it mutates");
+    } else if (
+      tool.annotations.readOnlyHint !== true &&
+      typeof tool.annotations.consequentialHint !== "boolean"
+    ) {
+      warnings.push(
+        "does not declare consequentialHint, so a client cannot tell whether this non-read-only tool requires confirmation",
+      );
+    }
   }
-  return { name: tool.name || "(unnamed)", issues };
+  return { name: tool.name || "(unnamed)", issues, warnings };
 }
 
 export default async function handler(req: any, res: any) {
@@ -124,7 +140,12 @@ export default async function handler(req: any, res: any) {
     const findings = report.tools.map((tool) => inspectTool(tool, report.exposes));
     const withSchema = report.tools.filter((tool) => tool.inputSchema != null).length;
     const inspectable = withSchema > 0 || report.exposes.annotations;
-    const flawed = findings.filter((finding) => finding.issues.length > 0);
+    const flawed = findings
+      .filter((finding) => finding.issues.length > 0)
+      .map(({ name, issues }) => ({ name, issues }));
+    const warned: ToolWarning[] = findings
+      .filter((finding) => finding.warnings.length > 0)
+      .map(({ name, warnings }) => ({ name, warnings }));
     checks.push({
       id: "contract-quality",
       label: "Every contract is well formed",
@@ -136,7 +157,9 @@ export default async function handler(req: any, res: any) {
           : !inspectable
             ? `This browser lists tools without their schemas or annotations, so contract quality cannot be judged here. Names and descriptions were checked and ${flawed.length === 0 ? "passed" : "did not"}. Re-run in Chrome 152 or later for the full check.`
             : flawed.length === 0
-              ? `${withSchema} of ${report.tools.length} contracts exposed a schema to this browser, and everything readable is well formed.`
+              ? warned.length === 0
+                ? `${withSchema} of ${report.tools.length} contracts exposed a schema to this browser, and everything readable is well formed.`
+                : `${withSchema} of ${report.tools.length} contracts exposed a schema to this browser, and everything readable is well formed, with ${warned.length} contract warning${warned.length === 1 ? "" : "s"}.`
               : `${flawed.length} of ${report.tools.length} contracts have issues.`,
     });
 
@@ -195,6 +218,7 @@ export default async function handler(req: any, res: any) {
       tools: report.tools.map((tool) => tool.name),
       schemasVisible: withSchema,
       findings: flawed,
+      warnings: warned,
       drift,
       userAgent: report.userAgent,
     });

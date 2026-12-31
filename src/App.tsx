@@ -104,6 +104,11 @@ interface VerificationFinding {
   issues: string[];
 }
 
+interface VerificationWarning {
+  name: string;
+  warnings: string[];
+}
+
 interface VerificationDrift {
   missing: string[];
   added: string[];
@@ -121,6 +126,7 @@ interface VerificationReport {
   tools: string[];
   schemasVisible: number;
   findings: VerificationFinding[];
+  warnings?: VerificationWarning[];
   drift: VerificationDrift | null;
   userAgent: string;
 }
@@ -893,6 +899,9 @@ export function App() {
           }
           for (const finding of payload.findings ?? []) {
             lines.push(`Issue in ${finding.name}: ${finding.issues.join("; ")}`);
+          }
+          for (const warning of payload.warnings ?? []) {
+            lines.push(`Warning in ${warning.name}: ${warning.warnings.join("; ")}`);
           }
           return lines.join("\n");
         },
