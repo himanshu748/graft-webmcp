@@ -249,6 +249,7 @@ These ship with Graft so the compiler can be demonstrated offline, and so a judg
 | **Signal Cabinet** | Search form, repeated product articles, product details and a local demo-cart output | `search_catalog`, `list_products`, `get_product`, `add_to_demo_cart` |
 | **Mossbank Field Guide** | Search form, topic navigation, knowledge articles and glossary details | `search_field_guide`, `list_entries`, `read_entry` |
 | **Basin Ledger** | Filter form, captioned data table, typed values and dated records | `filter_batches`, `list_batches`, `get_batch` |
+| **Harbor Bench** | Repeated product listing and local anchor pagination navigation | `list_products`, `get_product` |
 
 Fixtures are static, inline and asset-free.
 

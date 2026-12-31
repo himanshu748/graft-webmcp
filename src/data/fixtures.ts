@@ -1,12 +1,14 @@
 import catalogHtml from "./fixtureHtml/catalog.html?raw";
 import dataTableHtml from "./fixtureHtml/data-table.html?raw";
 import fieldGuideHtml from "./fixtureHtml/field-guide.html?raw";
+import paginatedListingHtml from "./fixtureHtml/paginated-listing.html?raw";
 
-export type FixtureId = "catalog" | "field-guide" | "data-table";
+export type FixtureId = "catalog" | "field-guide" | "data-table" | "paginated-listing";
 
 export type FixturePattern =
   | "search-form"
   | "repeated-list"
+  | "pagination-links"
   | "detail-records"
   | "definition-lists"
   | "semantic-table"
@@ -149,18 +151,43 @@ export const fixtureDefinitions = [
       },
     ],
   },
+  {
+    id: "paginated-listing",
+    shortLabel: "Paginated listing",
+    title: "Harbor Bench",
+    description: "A compact hand-tool listing with local anchor pagination links for testing collection offset and limit slicing offline.",
+    sourceUrl: "/fixtures/paginated-listing.html",
+    html: paginatedListingHtml,
+    patterns: ["repeated-list", "pagination-links", "detail-records"],
+    expectedTools: [
+      {
+        name: "list_products",
+        mode: "read",
+        source: "repeated-content",
+        description: "Return bounded slices of the product listing using offset and limit.",
+      },
+      {
+        name: "get_product",
+        mode: "read",
+        source: "repeated-content",
+        description: "Return one product by its stable product ID.",
+      },
+    ],
+  },
 ] as const satisfies readonly FixtureDefinition[];
 
 export const fixtureById: Readonly<Record<FixtureId, FixtureDefinition>> = {
   catalog: fixtureDefinitions[0],
   "field-guide": fixtureDefinitions[1],
   "data-table": fixtureDefinitions[2],
+  "paginated-listing": fixtureDefinitions[3],
 };
 
 export const fixtureHtmlById: Readonly<Record<FixtureId, string>> = {
   catalog: catalogHtml,
   "field-guide": fieldGuideHtml,
   "data-table": dataTableHtml,
+  "paginated-listing": paginatedListingHtml,
 };
 
 export function isFixtureId(value: string): value is FixtureId {
