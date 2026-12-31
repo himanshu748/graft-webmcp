@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import catalogHtml from "../data/fixtureHtml/catalog.html?raw";
 import dataTableHtml from "../data/fixtureHtml/data-table.html?raw";
 import fieldGuideHtml from "../data/fixtureHtml/field-guide.html?raw";
+import paginatedListingHtml from "../data/fixtureHtml/paginated-listing.html?raw";
 import { compileDocument, deriveTools, toolSetFingerprint } from "./derive";
 import { coerceToolArguments } from "./arguments";
 import { executeTool } from "./execute";
@@ -74,6 +75,9 @@ describe("Graft compiler", () => {
     const catalog = compileDocument(fixtureDocument(catalogHtml, "/fixtures/catalog.html"));
     const guide = compileDocument(fixtureDocument(fieldGuideHtml, "/fixtures/field-guide.html"));
     const ledger = compileDocument(fixtureDocument(dataTableHtml, "/fixtures/data-table.html"));
+    const paginated = compileDocument(
+      fixtureDocument(paginatedListingHtml, "/fixtures/paginated-listing.html"),
+    );
 
     expect(catalog.tools.map((tool) => tool.name)).toEqual(
       expect.arrayContaining([
@@ -88,6 +92,9 @@ describe("Graft compiler", () => {
     );
     expect(ledger.tools.map((tool) => tool.name)).toEqual(
       expect.arrayContaining(["filter_batches", "list_batches", "get_batch"]),
+    );
+    expect(paginated.tools.map((tool) => tool.name)).toEqual(
+      expect.arrayContaining(["list_products", "get_product"]),
     );
 
     const mutation = catalog.tools.find((tool) => tool.name === "add_to_demo_cart");
