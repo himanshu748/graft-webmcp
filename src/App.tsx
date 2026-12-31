@@ -531,6 +531,9 @@ export function App() {
   const sourceDocumentRef = useRef<Document | null>(null);
   const registryRef = useRef<WebMCPRegistry | null>(null);
   const compileTokenRef = useRef(0);
+  const sourceSessionRef = useRef(0);
+  const toolRunTokenRef = useRef(0);
+  const toolRunAbortRef = useRef<AbortController | null>(null);
   const externalStartRef = useRef(new Map<string, number>());
   const pendingConfirmationRef = useRef<PendingConfirmation | null>(null);
   const verificationRequestRef = useRef<AbortController | null>(null);
@@ -567,6 +570,17 @@ export function App() {
     },
     [pendingConfirmation],
   );
+
+  const resetActiveToolRun = useCallback(() => {
+    toolRunTokenRef.current += 1;
+    toolRunAbortRef.current?.abort();
+    toolRunAbortRef.current = null;
+    setRunningTool(null);
+    setPendingConfirmation((current) => {
+      current?.resolve(false);
+      return null;
+    });
+  }, []);
 
   const addTimelineEntry = useCallback(
     (entry: Omit<TimelineEntry, "id" | "time">) => {
@@ -614,6 +628,8 @@ export function App() {
 
   const compileSource = useCallback(async (source: ActiveSource, token = ++compileTokenRef.current) => {
     if (compileTokenRef.current !== token) return;
+    const session = ++sourceSessionRef.current;
+    resetActiveToolRun();
     if (source.kind !== "live") setIntakeStatus("idle");
     setPhase("compiling");
     setCompileStage(0);
@@ -696,10 +712,17 @@ export function App() {
       const registry = new WebMCPRegistry({
         root: sourceDocument,
         maxOutputChars: DEMO_OUTPUT_BUDGET,
-        confirm: requestConfirmation,
+        confirm: (request) =>
+          registryRef.current === registry && sourceSessionRef.current === session
+            ? requestConfirmation(request)
+            : Promise.resolve(false),
         runLiveSearch: source.kind === "live" ? runLiveSearch : undefined,
         onEvent: (event) => {
-          if (registryRef.current === registry && (registrationComplete || compileTokenRef.current === token)) {
+          if (
+            registryRef.current === registry &&
+            sourceSessionRef.current === session &&
+            (registrationComplete || compileTokenRef.current === token)
+          ) {
             handleLifecycleEvent(event);
           }
         },
@@ -718,13 +741,14 @@ export function App() {
       setPhase("error");
       setError(caught instanceof Error ? caught.message : "Compilation failed.");
     }
-  }, [handleLifecycleEvent, requestConfirmation]);
+  }, [handleLifecycleEvent, requestConfirmation, resetActiveToolRun]);
 
   const runLiveIntake = useCallback(
     async (rawUrl: string) => {
       const target = rawUrl.trim();
       if (!target) return;
       const token = ++compileTokenRef.current;
+      resetActiveToolRun();
       setIntakeStatus("loading");
       setIntakeFailure(null);
       setPhase("compiling");
@@ -750,7 +774,7 @@ export function App() {
         if (compileTokenRef.current === token) setIntakeStatus("idle");
       }
     },
-    [compileSource],
+    [compileSource, resetActiveToolRun],
   );
 
   const compileActiveIntake = useCallback(() => {
@@ -876,7 +900,13 @@ export function App() {
   useEffect(() => {
     return () => {
       compileTokenRef.current += 1;
-      void registryRef.current?.dispose();
+      sourceSessionRef.current += 1;
+      toolRunTokenRef.current += 1;
+      toolRunAbortRef.current?.abort();
+      toolRunAbortRef.current = null;
+      const registry = registryRef.current;
+      registryRef.current = null;
+      void registry?.dispose();
       pendingConfirmationRef.current?.resolve(false);
       verificationRequestRef.current?.abort();
     };
@@ -1028,16 +1058,31 @@ export function App() {
       return;
     }
 
+    const runToken = ++toolRunTokenRef.current;
+    const compileToken = compileTokenRef.current;
+    const session = sourceSessionRef.current;
+    toolRunAbortRef.current?.abort();
+    const controller = new AbortController();
+    toolRunAbortRef.current = controller;
+    const isCurrentRun = () =>
+      toolRunTokenRef.current === runToken &&
+      compileTokenRef.current === compileToken &&
+      sourceSessionRef.current === session &&
+      sourceDocumentRef.current === sourceDocument;
+
     setError(null);
     setRunningTool(tool.id);
     const started = performance.now();
     try {
       const result = await executeTool(tool, args, {
         root: sourceDocument,
+        signal: controller.signal,
         maxOutputChars: DEMO_OUTPUT_BUDGET,
-        confirm: requestConfirmation,
+        confirm: (request) =>
+          isCurrentRun() ? requestConfirmation(request) : Promise.resolve(false),
         runLiveSearch,
       });
+      if (!isCurrentRun()) return;
       const duration = Math.max(0, Math.round(performance.now() - started));
       addTimelineEntry({
         name: tool.name,
@@ -1049,6 +1094,7 @@ export function App() {
       setPreviewHtml(serializeSanitizedDocument(sourceDocument));
       if (!result.ok) setError(result.message);
     } catch (caught) {
+      if (!isCurrentRun()) return;
       const failure = {
         ok: false as const,
         message: caught instanceof Error ? caught.message : "Execution failed",
@@ -1062,7 +1108,12 @@ export function App() {
       });
       setError(caught instanceof Error ? caught.message : "Execution failed.");
     } finally {
-      setRunningTool(null);
+      if (toolRunAbortRef.current === controller) {
+        toolRunAbortRef.current = null;
+      }
+      if (isCurrentRun()) {
+        setRunningTool(null);
+      }
     }
   }, [addTimelineEntry, argumentValues, requestConfirmation, selectedTool]);
 
