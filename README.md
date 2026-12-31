@@ -345,6 +345,40 @@ GRAFT_CHROME_PATH="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 
 `CHROME_PATH` is used by `scripts/verify-native.mjs`; the development API handlers specifically read `GRAFT_CHROME_PATH`.
 
+### Testing your WebMCP tools
+
+For unit tests and local development without a WebMCP-enabled browser, [`src/test/webmcp.ts`](src/test/webmcp.ts) provides a test- and dev-only local `ModelContext` helper. It is never imported by the production app or exported adapters and is opt-in only.
+
+```ts
+import { createLocalModelContext, installLocalModelContext } from "./src/test/webmcp";
+
+// Unit tests: isolated in-memory ModelContext with getTools, executeTool, toolchange and AbortSignal.
+const context = createLocalModelContext();
+const controller = new AbortController();
+
+await context.registerTool(
+  {
+    name: "list_books",
+    description: "List books visible on the page.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    execute: async () => ({ content: [{ type: "text", text: "3 books" }] }),
+  },
+  { signal: controller.signal },
+);
+
+const tools = await context.getTools(); // [{ name: "list_books", ... }]
+const result = await context.executeTool("list_books", {});
+controller.abort(); // unregisters list_books and dispatches toolchange
+context.dispose();
+
+// Dev-only local polyfill: attaches to document.modelContext only if no native surface exists.
+const local = installLocalModelContext();
+// ...exercise registration or exported adapters locally...
+local.cleanup(); // disposes the local context and restores document
+```
+
+`installLocalModelContext()` never clobbers an existing native `document.modelContext` or Chrome 149 `navigator.modelContext`: if one is already present, it returns `{ installed: false, modelContext, surface, cleanup }` and `cleanup()` leaves the native surface untouched. Duplicate tool names reject with `InvalidStateError`, unknown or unregistered tools reject with `NotFoundError`, and aborted calls reject with `AbortError`. For end-to-end browser verification, still use `scripts/verify-native.mjs` against Chrome with WebMCP enabled.
+
 ### Security headers when self-hosting
 
 The Vercel deployment applies the response headers in [`vercel.json`](vercel.json) to the app, static assets, and API routes. When hosting Graft elsewhere, configure the same headers at the reverse proxy or application server: Content-Security-Policy, Referrer-Policy, X-Content-Type-Options, X-Frame-Options, and Permissions-Policy. In particular, the CSP restricts scripts and API connections to the app's own origin and blocks embedding the app in another site's frame.
