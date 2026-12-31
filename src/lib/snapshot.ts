@@ -9,8 +9,12 @@ import {
   nounFromLabel,
   normalizeParameterName,
   normalizeWhitespace,
+  readDocumentLang,
+  readElementLang,
   sanitizePageText,
   stableId,
+  structuralHintFromAction,
+  structuralHintFromText,
   pluralize,
   visibleText,
 } from "./dom-utils";
@@ -29,6 +33,10 @@ import type {
 
 const MAX_SNAPSHOT_ROWS = 100;
 const SEARCH_TERM = /(?:^|[-_\s])(search|query|keyword|lookup|find|q)(?:$|[-_\s])/i;
+const LOCALIZED_SEARCH_TERM =
+  /(?:検索|探す|खोज|بحث|ابحث|(?:^|[-_\s])(?:suche|suchen|durchsuchen|finden)(?:$|[-_\s]))/i;
+const BARE_SEARCH_LABEL =
+  /^(?:search|find|filter|query|lookup|suche|suchen|durchsuchen|filtern|検索|検索する|探す|絞り込み|खोज|खोजें|फ़िल्टर|फिल्टर|بحث|ابحث|تصفية)[\s.…:：]*$/i;
 const FIELD_TERM = /(price|cost|rating|status|availability|stock|author|date|time|category|tag|location)/i;
 const GRAFT_SECTION_SELECTOR = "[data-graft-section]";
 const SAFE_SECTION_NOUN = /^[a-z][a-z0-9_-]{0,30}$/;
@@ -46,6 +54,50 @@ interface CollectionCandidate {
   parent: Element;
   items: Element[];
   inferredFromClasses: boolean;
+}
+
+function attributeHints(element: Element, lang: string | null): string {
+  for (const value of [
+    element.id,
+    element.getAttribute("name") ?? "",
+    element.getAttribute("data-testid") ?? "",
+    element.getAttribute("data-test") ?? "",
+    element.getAttribute("data-qa") ?? "",
+  ]) {
+    const hint = structuralHintFromText(value, lang);
+    if (hint) return hint;
+  }
+  return "";
+}
+
+function classHint(element: Element, lang: string | null): string {
+  return structuralHintFromText([...element.classList].join(" "), lang);
+}
+
+function enclosingSectionHint(element: Element, lang: string | null): string {
+  const container = element.parentElement?.closest(
+    "section, article, fieldset, [role='region'], [role='feed']",
+  );
+  if (!container) return "";
+  return attributeHints(container, lang) || classHint(container, lang);
+}
+
+function itemTypeHint(items: Element[], lang: string | null): string {
+  const first = items[0];
+  if (!first) return "";
+  const rawType = first.getAttribute("itemtype") ?? "";
+  if (!rawType) return "";
+  const tail = rawType.split("/").pop() ?? "";
+  return structuralHintFromText(tail, lang);
+}
+
+function sharedItemClassHint(items: Element[], lang: string | null): string {
+  const first = items[0];
+  if (!first) return "";
+  const shared = [...first.classList].filter((token) =>
+    items.every((item) => item.classList.contains(token)),
+  );
+  return structuralHintFromText(shared.join(" "), lang);
 }
 
 function elementChildren(element: Element): Element[] {
@@ -143,6 +195,7 @@ function snapshotSectionGroups(root: ParentNode): SectionGroupSnapshot[] {
       groups.push({
         id: stableId("section-group", parentSelector.selector, noun),
         noun,
+        lang: readElementLang(parent),
         selector: parentSelector.selector,
         sections: items as SectionGroupSnapshot["sections"],
       });
@@ -342,10 +395,19 @@ function snapshotCollections(root: ParentNode): CollectionSnapshot[] {
       parent,
       items[0]?.tagName.toLowerCase() ?? "items",
     );
+    const lang = readElementLang(parent);
+    const structuralHint =
+      attributeHints(parent, lang) ||
+      itemTypeHint(items, lang) ||
+      classHint(parent, lang) ||
+      sharedItemClassHint(items, lang) ||
+      enclosingSectionHint(parent, lang);
     const selector = parentSelector.selector;
     return {
       id: stableId("collection", selector),
       label: described.label,
+      lang,
+      structuralHint,
       chrome,
       labelSource: described.source,
       selector,
@@ -358,13 +420,20 @@ function snapshotCollections(root: ParentNode): CollectionSnapshot[] {
   });
 }
 
-function uniqueColumnKey(label: string, used: Set<string>, index: number): string {
-  const base = normalizeParameterName(label, `column_${index + 1}`);
+function uniqueColumnKey(
+  label: string,
+  used: Set<string>,
+  index: number,
+  structuralHint = "",
+): string {
+  const fallback = `column_${index + 1}`;
+  const fromLabel = normalizeParameterName(label, "");
+  const base = fromLabel || normalizeParameterName(structuralHint, fallback);
   let key = base;
   let suffix = 2;
   while (used.has(key)) {
     const tail = `_${suffix}`;
-    key = `${base.slice(0, 30 - tail.length)}${tail}`;
+    key = `${base.slice(0, 30 - tail.length).replace(/_+$/g, "")}${tail}`;
     suffix += 1;
   }
   used.add(key);
@@ -509,7 +578,9 @@ function tableColumns(table: HTMLTableElement): {
   for (const cell of headerRow.cells) {
     const index = columnIndex;
     const label = sanitizePageText(tableCellText(cell), 80) || `Column ${index + 1}`;
-    columns.push({ key: uniqueColumnKey(label, used, index), label, index });
+    const explicitKey =
+      cell.getAttribute("data-field") ?? cell.getAttribute("data-column") ?? "";
+    columns.push({ key: uniqueColumnKey(label, used, index, explicitKey), label, index });
     columnIndex += Math.max(1, cell.colSpan || 1);
   }
   return { columns, headerRow };
@@ -539,9 +610,16 @@ function snapshotTables(root: ParentNode): TableSnapshot[] {
     if (!headerRow || columns.length === 0) continue;
     const selectorInfo = createSelector(element);
     const label = findSectionLabel(element, "table");
+    const lang = readElementLang(element);
+    const structuralHint =
+      attributeHints(element, lang) ||
+      classHint(element, lang) ||
+      enclosingSectionHint(element, lang);
     tables.push({
       id: stableId("table", selectorInfo.selector),
       label,
+      lang,
+      structuralHint,
       selector: selectorInfo.selector,
       columns,
       rows: snapshotTableRows(table, columns, headerRow),
@@ -549,6 +627,11 @@ function snapshotTables(root: ParentNode): TableSnapshot[] {
     });
   }
   return tables.slice(0, 8);
+}
+
+function isTextLikeInput(input: HTMLInputElement): boolean {
+  const type = (input.getAttribute("type") ?? "text").toLowerCase();
+  return type === "text" || type === "search";
 }
 
 function isSearchInput(input: HTMLInputElement): boolean {
@@ -559,22 +642,62 @@ function isSearchInput(input: HTMLInputElement): boolean {
     input.placeholder,
     input.getAttribute("aria-label") ?? "",
   ].join(" ");
-  return SEARCH_TERM.test(signal);
+  if (SEARCH_TERM.test(signal)) return true;
+  if (isTextLikeInput(input)) {
+    const localizedSignal = `${signal} ${getAccessibleName(input)}`;
+    if (LOCALIZED_SEARCH_TERM.test(localizedSignal)) return true;
+  }
+  return false;
 }
 
-function searchLabel(form: HTMLFormElement, input: HTMLInputElement): string {
-  const formLabel = form.getAttribute("aria-label") ?? "";
-  const inputLabel = getAccessibleName(input);
-  const heading = findSectionLabel(form, "");
-  return sanitizePageText(formLabel || inputLabel || heading || "site search", 80);
+function searchLabel(
+  form: HTMLFormElement,
+  input: HTMLInputElement,
+): { label: string; fromPage: boolean } {
+  const formLabel = sanitizePageText(
+    form.getAttribute("aria-label") ||
+      (form.hasAttribute("aria-labelledby") ? getAccessibleName(form) : "") ||
+      form.querySelector(":scope > fieldset > legend, :scope > legend")?.textContent ||
+      "",
+    80,
+  );
+  const inputLabel = sanitizePageText(getAccessibleName(input), 80);
+  const described = describeSectionLabel(form, "");
+  const semanticHeading =
+    described.source === "semantic" ? sanitizePageText(described.label, 80) : "";
+
+  const candidates = [formLabel, inputLabel, semanticHeading].filter(Boolean);
+  const specific = candidates.find((candidate) => !BARE_SEARCH_LABEL.test(candidate));
+  if (specific) return { label: specific, fromPage: true };
+  if (candidates[0]) return { label: candidates[0], fromPage: true };
+  if (described.label) return { label: sanitizePageText(described.label, 80), fromPage: false };
+  return { label: "site search", fromPage: false };
 }
 
 function searchVerb(form: HTMLFormElement): "search" | "filter" {
-  const submitText = sanitizePageText(
-    form.querySelector('button[type="submit"], input[type="submit"], button:not([type])')?.textContent,
-    50,
+  const submitControl = form.querySelector(
+    'button[type="submit"], input[type="submit"], button:not([type])',
   );
-  return /^filter\b/i.test(submitText) ? "filter" : "search";
+  const rawSubmit =
+    submitControl?.tagName === "INPUT"
+      ? submitControl.getAttribute("value")
+      : submitControl?.textContent;
+  const submitText = sanitizePageText(rawSubmit, 50);
+  return /^(?:filtern?\b|絞り込|फ़िल्टर|फिल्टर|تصفية)/i.test(submitText)
+    ? "filter"
+    : "search";
+}
+
+function normalizeFormAction(rawAction: string): string | null {
+  const trimmed = normalizeWhitespace(rawAction);
+  if (!trimmed) return null;
+  try {
+    const url = new URL(trimmed, "https://graft.local");
+    if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+  } catch {
+    return null;
+  }
+  return sanitizePageText(trimmed, 200) || null;
 }
 
 function finiteNumber(value: string): number | undefined {
@@ -583,7 +706,10 @@ function finiteNumber(value: string): number | undefined {
   return Number.isFinite(number) ? number : undefined;
 }
 
-function searchFields(form: HTMLFormElement): SearchFormFieldSnapshot[] {
+function searchFields(
+  form: HTMLFormElement,
+  primaryInput: HTMLInputElement,
+): SearchFormFieldSnapshot[] {
   const used = new Set<string>();
   const fields: SearchFormFieldSnapshot[] = [];
   const controls = form.querySelectorAll<HTMLInputElement | HTMLSelectElement>("input, select");
@@ -595,11 +721,16 @@ function searchFields(form: HTMLFormElement): SearchFormFieldSnapshot[] {
     }
     const rawKey = control.getAttribute("name") || control.id;
     if (!rawKey) continue;
-    let key = normalizeParameterName(rawKey);
+    const fallbackKey =
+      control === primaryInput || (control.tagName === "INPUT" && isSearchInput(control as HTMLInputElement))
+        ? "query"
+        : `field_${fields.length + 1}`;
+    const baseKey = normalizeParameterName(rawKey, fallbackKey);
+    let key = baseKey;
     let suffix = 2;
     while (used.has(key)) {
       const tail = `_${suffix}`;
-      key = `${normalizeParameterName(rawKey).slice(0, 30 - tail.length)}${tail}`;
+      key = `${baseKey.slice(0, 30 - tail.length).replace(/_+$/g, "")}${tail}`;
       suffix += 1;
     }
     used.add(key);
@@ -632,28 +763,58 @@ function searchFields(form: HTMLFormElement): SearchFormFieldSnapshot[] {
   return fields;
 }
 
+function formStructuralHint(
+  form: HTMLFormElement,
+  input: HTMLInputElement,
+  rawAction: string,
+  lang: string | null,
+): string {
+  return (
+    attributeHints(form, lang) ||
+    attributeHints(input, lang) ||
+    structuralHintFromAction(rawAction, lang) ||
+    classHint(form, lang) ||
+    enclosingSectionHint(form, lang)
+  );
+}
+
 function snapshotSearchForms(root: ParentNode): SearchFormSnapshot[] {
   const forms: SearchFormSnapshot[] = [];
   for (const element of root.querySelectorAll("form")) {
     if (!isElementVisible(element) || isGraftIgnored(element)) continue;
     const form = element as HTMLFormElement;
     const inputs = [...form.querySelectorAll<HTMLInputElement>("input")];
-    const input = inputs.find(isSearchInput);
+    const input =
+      inputs.find(isSearchInput) ??
+      (form.getAttribute("role") === "search"
+        ? inputs.find((candidate) => isElementVisible(candidate) && isTextLikeInput(candidate))
+        : undefined);
     if (!input || input.disabled) continue;
     const selectorInfo = createSelector(form);
     const inputSelectorInfo = createSelector(input);
-    const label = searchLabel(form, input);
+    const liveEndpoint = form.getAttribute("data-graft-action");
+    const rawAction = liveEndpoint ?? form.getAttribute("action") ?? "";
+    const actionTarget = normalizeFormAction(rawAction);
+    const lang =
+      form.hasAttribute("lang") || form.hasAttribute("xml:lang")
+        ? readElementLang(form)
+        : readElementLang(input);
+    const { label, fromPage: labelFromPage } = searchLabel(form, input);
     forms.push({
       id: stableId("search", selectorInfo.selector, inputSelectorInfo.selector),
       label,
+      labelFromPage,
+      lang,
+      structuralHint: formStructuralHint(form, input, rawAction, lang),
+      actionTarget,
       selector: selectorInfo.selector,
       inputSelector: inputSelectorInfo.selector,
       inputName: input.name || "query",
       accessibleName: getAccessibleName(input),
       selectorStable: selectorInfo.stable && inputSelectorInfo.stable,
       verb: searchVerb(form),
-      fields: searchFields(form),
-      liveEndpoint: form.getAttribute("data-graft-action"),
+      fields: searchFields(form, input),
+      liveEndpoint,
     });
   }
   return forms.slice(0, 6);
@@ -685,6 +846,7 @@ function snapshotLocalActions(root: ParentNode): LocalActionSnapshot[] {
     actions.push({
       id: stableId("local-action", formSelector),
       label: findSectionLabel(form, "demo cart"),
+      lang: readElementLang(form),
       selector: formSelector,
       toolName: form.getAttribute("data-graft-tool") || "add_to_demo_cart",
       productSelector: createSelector(product).selector,
@@ -744,9 +906,12 @@ function snapshotActionCandidates(root: ParentNode): ActionCandidateSnapshot[] {
       .map((control) => distinguishingKey(control))
       .filter((value): value is string => Boolean(value));
     const unique = [...new Set(targets)].slice(0, 25);
+    const lang = readElementLang(first);
     candidates.push({
       id: stableId("action", group.label, String(group.controls.length)),
       label: group.label,
+      lang,
+      structuralHint: attributeHints(first, lang),
       verb: ACTION_VERB.exec(group.label)?.[0]?.toLowerCase() ?? "submit",
       selector: createSelector(first).selector,
       count: group.controls.length,
@@ -764,6 +929,7 @@ function snapshotHeadings(root: ParentNode): PageSnapshot["headings"] {
       level: Number(heading.tagName.slice(1)),
       text: sanitizePageText(heading.textContent, 180),
       selector: createSelector(heading).selector,
+      lang: readElementLang(heading),
     }))
     .filter((heading) => heading.text)
     .slice(0, 80);
@@ -772,6 +938,7 @@ function snapshotHeadings(root: ParentNode): PageSnapshot["headings"] {
 export function deriveSnapshot(root: ParentNode = document): PageSnapshot {
   const ownerDocument = root.nodeType === 9 ? (root as Document) : root.ownerDocument ?? document;
   const title = sanitizePageText(ownerDocument.title || "Untitled page", 180);
+  const lang = readDocumentLang(root);
   const description = sanitizePageText(
     ownerDocument.querySelector<HTMLMetaElement>('meta[name="description"]')?.content,
     300,
@@ -784,6 +951,7 @@ export function deriveSnapshot(root: ParentNode = document): PageSnapshot {
   return {
     title,
     url: ownerDocument.location?.href ?? "",
+    lang,
     description,
     mainText: main ? visibleText(main, 3_000) : "",
     headings: snapshotHeadings(root),
@@ -796,7 +964,16 @@ export function deriveSnapshot(root: ParentNode = document): PageSnapshot {
   };
 }
 
-export type CollectionNounSource = "row-key" | "row-fields" | "label" | "fallback";
+export type CollectionNounSource =
+  | "row-key"
+  | "row-fields"
+  | "label"
+  | "structural"
+  | "fallback";
+
+export type TableNounSource = "id-column" | "label" | "structural" | "fallback";
+
+export type SearchNounSource = "label" | "structural" | "fallback";
 
 /**
  * Where a noun came from decides how much it can be trusted. A noun read out of
@@ -815,30 +992,81 @@ export function collectionNounInfo(collection: CollectionSnapshot): {
   if (keys.includes("price") || keys.includes("availability")) {
     return { noun: "products", source: "row-fields" };
   }
-  const fromLabel = nounFromLabel(collection.label, "items");
-  if (isStructuralNoun(fromLabel)) return { noun: "items", source: "fallback" };
-  return { noun: fromLabel, source: "label" };
+  const fromLabel = nounFromLabel(collection.label, "", collection.lang);
+  if (fromLabel && !isStructuralNoun(fromLabel)) {
+    return { noun: fromLabel, source: "label" };
+  }
+  if (collection.structuralHint && !isStructuralNoun(collection.structuralHint)) {
+    return { noun: collection.structuralHint, source: "structural" };
+  }
+  return { noun: "items", source: "fallback" };
 }
 
 export function collectionNoun(collection: CollectionSnapshot): string {
   return collectionNounInfo(collection).noun;
 }
 
-export function tableNoun(table: TableSnapshot): string {
+export function tableNounInfo(table: TableSnapshot): {
+  noun: string;
+  source: TableNounSource;
+} {
   const idColumn = table.columns.find((column) => /_id$/.test(column.key));
-  if (idColumn) return pluralize(idColumn.key.replace(/_id$/, ""));
-  const fromLabel = nounFromLabel(table.label, "rows");
-  return isStructuralNoun(fromLabel) ? "rows" : fromLabel;
+  if (idColumn) {
+    return { noun: pluralize(idColumn.key.replace(/_id$/, "")), source: "id-column" };
+  }
+  const fromLabel = nounFromLabel(table.label, "", table.lang);
+  if (fromLabel && !isStructuralNoun(fromLabel)) {
+    return { noun: fromLabel, source: "label" };
+  }
+  if (table.structuralHint && !isStructuralNoun(table.structuralHint)) {
+    return { noun: table.structuralHint, source: "structural" };
+  }
+  return { noun: "rows", source: "fallback" };
+}
+
+export function tableNoun(table: TableSnapshot): string {
+  return tableNounInfo(table).noun;
+}
+
+export function searchNounInfo(form: SearchFormSnapshot): {
+  noun: string;
+  source: SearchNounSource;
+} {
+  if (form.labelFromPage) {
+    const fromLabel = nounFromLabel(
+      form.label.replace(/catalogue/gi, "catalog"),
+      "",
+      form.lang,
+    );
+    if (fromLabel && /[a-z]/.test(fromLabel)) {
+      return { noun: fromLabel, source: "label" };
+    }
+  }
+  if (form.structuralHint && !isStructuralNoun(form.structuralHint)) {
+    return { noun: form.structuralHint, source: "structural" };
+  }
+  if (!form.labelFromPage) {
+    const fromLabel = nounFromLabel(
+      form.label.replace(/catalogue/gi, "catalog"),
+      "",
+      form.lang,
+    );
+    if (fromLabel && !isStructuralNoun(fromLabel)) {
+      return { noun: fromLabel, source: "label" };
+    }
+  }
+  return { noun: "site", source: "fallback" };
 }
 
 export function searchNoun(form: SearchFormSnapshot): string {
-  return nounFromLabel(form.label.replace(/catalogue/gi, "catalog"), "site");
+  return searchNounInfo(form).noun;
 }
 
 export function snapshotFingerprint(snapshot: PageSnapshot): string {
   return stableId(
     snapshot.url,
     snapshot.title,
+    snapshot.lang ?? "",
     snapshot.headings.map((heading) => `${heading.level}:${heading.text}`).join("|"),
     snapshot.sectionGroups
       .map((group) => `${group.selector}:${group.noun}:${group.sections.map((section) => section.id).join(",")}`)

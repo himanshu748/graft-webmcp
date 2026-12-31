@@ -1,5 +1,6 @@
 import {
   abortError,
+  cssAttributeEscape,
   errorMessage,
   findSemanticSectionFields,
   getOwnerDocument,
@@ -845,7 +846,7 @@ async function searchResult(
       root,
       form,
       field.selector,
-      `[name="${field.key}"]`,
+      `[name="${cssAttributeEscape(field.name)}"]`,
     );
     if (!control) throw new Error(`Search field “${field.key}” is stale or ambiguous.`);
     if (field.control === "checkbox") {
