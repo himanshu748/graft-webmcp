@@ -317,7 +317,8 @@ export const graftManifest = {
       },
       "annotations": {
         "readOnlyHint": false,
-        "untrustedContentHint": true
+        "untrustedContentHint": true,
+        "consequentialHint": true
       },
       "status": "held",
       "recipe": "R7",
@@ -727,7 +728,7 @@ function graftWithAbort(value, signal) {
 }
 
 async function graftConfirmOverride(tool, args, context, confirm) {
-  if (!tool.destructive) return null;
+  if (!tool.destructive && !tool.annotations?.consequentialHint) return null;
   if (typeof confirm !== 'function') {
     return graftCancelledResult('Blocked: this tool requires explicit in-page confirmation.');
   }
