@@ -15,34 +15,10 @@ import type {
   ModelContextToolDescriptor,
 } from "./types";
 import { WebMCPRegistry } from "./webmcp";
+import { createLocalModelContext } from "../test/webmcp";
 
 function fixtureDocument(html: string, path: string): Document {
   return new JSDOM(html, { url: `https://graft.test${path}` }).window.document;
-}
-
-class FakeModelContext extends EventTarget implements ModelContextLike {
-  descriptors = new Map<string, ModelContextToolDescriptor>();
-  registrationSignals: AbortSignal[] = [];
-
-  registerTool = vi.fn(
-    async (descriptor: ModelContextToolDescriptor, options?: { signal?: AbortSignal }) => {
-      this.descriptors.set(descriptor.name, descriptor);
-      if (options?.signal) {
-        this.registrationSignals.push(options.signal);
-        options.signal.addEventListener(
-          "abort",
-          () => this.descriptors.delete(descriptor.name),
-          { once: true },
-        );
-      }
-    },
-  );
-
-  unregisterTool = vi.fn(async (name: string) => {
-    this.descriptors.delete(name);
-  });
-
-  getTools = vi.fn(async () => [...this.descriptors.values()]);
 }
 
 class DelayedUnregisterModelContext extends EventTarget implements ModelContextLike {
@@ -616,18 +592,24 @@ describe("WebMCP registry", () => {
     const summary = deriveTools(root).find(
       (candidate) => candidate.name === "get_page_summary",
     ) as GraftTool;
-    const documentContext = new FakeModelContext();
-    const navigatorContext = new FakeModelContext();
+    const documentContext = createLocalModelContext();
+    const navigatorContext = createLocalModelContext();
+    const documentRegister = vi.spyOn(documentContext, "registerTool");
+    const navigatorRegister = vi.spyOn(navigatorContext, "registerTool");
     vi.stubGlobal("document", { modelContext: documentContext });
     vi.stubGlobal("navigator", { modelContext: navigatorContext });
 
     try {
       const registry = new WebMCPRegistry({ root });
       await registry.register([summary]);
-      expect(documentContext.registerTool).toHaveBeenCalledOnce();
+      expect(documentRegister).toHaveBeenCalledOnce();
       expect(documentContext.descriptors.has("get_page_summary")).toBe(true);
-      expect(navigatorContext.registerTool).not.toHaveBeenCalled();
+      expect((await documentContext.getTools()).map((tool) => tool.name)).toEqual([
+        "get_page_summary",
+      ]);
+      expect(navigatorRegister).not.toHaveBeenCalled();
       await registry.dispose();
+      expect(await documentContext.getTools()).toEqual([]);
     } finally {
       vi.unstubAllGlobals();
     }
@@ -636,7 +618,7 @@ describe("WebMCP registry", () => {
   it("registers approved tools with safety annotations and aborts replaced registrations", async () => {
     const document = fixtureDocument(catalogHtml, "/fixtures/catalog.html");
     const tools = deriveTools(document);
-    const context = new FakeModelContext();
+    const context = createLocalModelContext();
     const events: GraftLifecycleEvent[] = [];
     const registry = new WebMCPRegistry({
       modelContext: context,
@@ -647,10 +629,19 @@ describe("WebMCP registry", () => {
     const first = await registry.register(tools);
     expect(first.registered).toContain("list_products");
     expect(first.skipped).toContain("add_to_demo_cart");
+    expect((await context.getTools()).map((tool) => tool.name)).toContain("list_products");
     expect(context.descriptors.get("list_products")?.annotations).toEqual({
       readOnlyHint: true,
       untrustedContentHint: true,
     });
+    expect(events).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: "tools_changed",
+          names: expect.arrayContaining(["list_products"]),
+        }),
+      ]),
+    );
     const firstSignal = context.registrationSignals[0];
 
     await registry.replace(tools);
@@ -674,6 +665,10 @@ describe("WebMCP registry", () => {
         }),
       ]),
     );
+
+    const executedViaContext = await context.executeTool("list_products", { offset: 0, limit: 1 });
+    expect(executedViaContext.isError).toBeUndefined();
+    expect(executedViaContext.structuredContent?.rows).toBeDefined();
 
     const failedExecution = await descriptor?.execute({ offset: 0, limit: 0 });
     expect(failedExecution?.isError).toBe(true);
@@ -709,6 +704,7 @@ describe("WebMCP registry", () => {
       ]),
     );
     await registry.dispose();
+    expect(await context.getTools()).toEqual([]);
   });
 
   it("sets consequentialHint for destructive writes while keeping held actions gated and confirmed", async () => {
