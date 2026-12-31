@@ -224,13 +224,22 @@ function missingExpectedTools(
     .filter((name) => !compiledNames.has(name));
 }
 
-function defaultArguments(tool: GraftTool | null): Record<string, string> {
+export function defaultArguments(tool: GraftTool | null): Record<string, string> {
   if (!tool) return {};
+  const required = new Set(tool.inputSchema.required ?? []);
   const values: Record<string, string> = {};
   for (const [name, schema] of Object.entries(tool.inputSchema.properties ?? {})) {
-    const defaultValue = schema.default ?? schema.enum?.[0];
-    if (defaultValue !== undefined && defaultValue !== null) {
-      values[name] = String(defaultValue);
+    if (schema.default !== undefined && schema.default !== null) {
+      values[name] = String(schema.default);
+      continue;
+    }
+    if (!required.has(name)) {
+      values[name] = "";
+      continue;
+    }
+    const requiredDefault = schema.enum?.[0];
+    if (requiredDefault !== undefined && requiredDefault !== null) {
+      values[name] = String(requiredDefault);
       continue;
     }
     if (schema.type === "integer" || schema.type === "number") {
