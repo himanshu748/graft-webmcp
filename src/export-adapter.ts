@@ -114,17 +114,11 @@ export interface GraftExportTool extends GraftExportDescriptor {
 }
 
 function exportAnnotations(tool: GraftExportTool): ModelContextToolAnnotations | undefined {
-  if (tool.destructive) {
-    if (tool.annotations?.consequentialHint === true) return tool.annotations;
-    if (!tool.annotations) {
-      return {
-        readOnlyHint: false,
-        untrustedContentHint: true,
-        consequentialHint: true,
-      };
-    }
+  if (tool.destructive || tool.annotations?.consequentialHint === true) {
     return {
+      untrustedContentHint: true,
       ...tool.annotations,
+      readOnlyHint: false,
       consequentialHint: true,
     };
   }

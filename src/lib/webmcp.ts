@@ -51,7 +51,7 @@ export function toolAnnotations(
   tool: Pick<GraftTool, "readOnly" | "destructive">,
 ): ModelContextToolAnnotations {
   const annotations: ModelContextToolAnnotations = {
-    readOnlyHint: tool.readOnly,
+    readOnlyHint: tool.destructive ? false : tool.readOnly,
     untrustedContentHint: true,
   };
   if (tool.destructive) annotations.consequentialHint = true;

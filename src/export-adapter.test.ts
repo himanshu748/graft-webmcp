@@ -413,4 +413,20 @@ describe("exported adapter registration", () => {
       consequentialHint: true,
     });
   });
+  it("keeps exported annotations consistent for consequential tools", async () => {
+    const candidate: GraftExportTool = {
+      name: "reviewed_action",
+      description: "A reviewed action that requires confirmation.",
+      inputSchema: { type: "object", properties: {}, additionalProperties: false },
+      annotations: { readOnlyHint: true, untrustedContentHint: true, consequentialHint: true },
+      destructive: true,
+    };
+    const adapter = await importGeneratedAdapter([candidate]);
+    expect(adapter.graftTools[0]?.annotations).toEqual({
+      readOnlyHint: false,
+      untrustedContentHint: true,
+      consequentialHint: true,
+    });
+  });
+
 });
