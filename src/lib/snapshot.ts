@@ -1080,7 +1080,7 @@ export function snapshotFingerprint(snapshot: PageSnapshot): string {
       .join("|"),
     snapshot.collections.map((collection) => `${collection.selector}:${collection.count}`).join("|"),
     snapshot.tables.map((table) => `${table.selector}:${table.rows.length}`).join("|"),
-    snapshot.definitionLists
+    (snapshot.definitionLists ?? [])
       .map((list) => `${list.selector}:${list.entries.length}`)
       .join("|"),
     snapshot.searchForms

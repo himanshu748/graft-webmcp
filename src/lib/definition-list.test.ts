@@ -8,7 +8,8 @@ import fieldGuideHtml from "../data/fixtureHtml/field-guide.html?raw";
 import { buildAdapterModule, type GraftExportTool } from "../export-adapter";
 import { createGraftHandlers } from "../runtime";
 import { sanitizeFixtureHtml } from "../sanitize";
-import { compileDocument } from "./derive";
+import { compileDocument, deriveToolsFromSnapshot } from "./derive";
+import { snapshotFingerprint } from "./snapshot";
 import { executeTool } from "./execute";
 import type {
   GraftTool,
@@ -65,6 +66,15 @@ describe("definition-list lookup recipe (R5)", () => {
 
   afterAll(() => {
     vi.unstubAllGlobals();
+  });
+
+  it("treats a stored snapshot without definitionLists like one with no lists", () => {
+    const { snapshot, tools } = compileDocument(inlineDocument(catalogHtml, "/catalog.html"));
+    const stored = JSON.parse(JSON.stringify(snapshot));
+    delete stored.definitionLists;
+
+    expect(deriveToolsFromSnapshot(stored)).toEqual(tools);
+    expect(snapshotFingerprint(stored)).toBe(snapshotFingerprint(snapshot));
   });
 
   it.each(["plain", "sanitized"] as const)(

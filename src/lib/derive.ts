@@ -773,7 +773,7 @@ export function deriveToolsFromSnapshot(snapshot: PageSnapshot): GraftTool[] {
     const detail = tableDetailTool(table);
     if (detail) tools.push(detail);
   }
-  for (const list of snapshot.definitionLists) {
+  for (const list of snapshot.definitionLists ?? []) {
     tools.push(definitionListTool(list));
   }
   tools.push(...snapshot.localActions.map(localActionTool));
