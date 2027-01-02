@@ -379,9 +379,7 @@ function stableRowKey(rows: CollectionSnapshot["rows"]): string | null {
   return null;
 }
 
-function collectionDetailTool(collection: CollectionSnapshot): GraftTool | null {
-  const keyField = stableRowKey(collection.rows);
-  if (!keyField) return null;
+function collectionDetailTool(collection: CollectionSnapshot, keyField: string): GraftTool {
   const rawNoun = normalizeToolName(collectionNoun(collection), "item");
   const inflect = shouldInflectEnglish(collection.label, rawNoun, collection.lang);
   const noun = inflect ? singularize(rawNoun) : rawNoun;
@@ -816,6 +814,7 @@ export function deriveToolsFromSnapshot(snapshot: PageSnapshotInput): GraftTool[
     // Labels can be case-folded, but URL paths and query values can be case-sensitive.
     add(searchTool(form), form.verb, normalizeSemanticIdentity(form.label), form.formAction ?? "", fields);
   }
+  const collectionDetails = new Map<GraftTool, GraftTool>();
   let navigationEmitted = false;
   for (const collection of snapshot.collections) {
     if (collection.chrome) {
@@ -826,12 +825,12 @@ export function deriveToolsFromSnapshot(snapshot: PageSnapshotInput): GraftTool[
       continue;
     }
     const labelKey = normalizeSemanticIdentity(collection.labelSource === "semantic" ? collection.label : "");
-    add(collectionTool(collection), labelKey, collection.count, rowSignature(collection.rows));
-    const detail = collectionDetailTool(collection);
-    if (detail) {
-      const keyField = detail.binding.kind === "collection_item" ? detail.binding.keyField : "";
-      add(detail, labelKey, rowSignature(collection.rows, keyField));
-    }
+    const list = collectionTool(collection);
+    const keyField = stableRowKey(collection.rows);
+    // Identical row text can hide distinct records. Keep exact lookup keys in the list identity.
+    const keys = keyField ? JSON.stringify(collection.rows.map((row) => row.fields[keyField])) : "";
+    add(list, labelKey, collection.count, rowSignature(collection.rows), keyField ?? "", keys);
+    if (keyField) collectionDetails.set(list, collectionDetailTool(collection, keyField));
   }
   for (const table of snapshot.tables) {
     const labelKey = normalizeSemanticIdentity(table.label);
@@ -850,7 +849,12 @@ export function deriveToolsFromSnapshot(snapshot: PageSnapshotInput): GraftTool[
   for (const candidate of snapshot.actionCandidates) {
     add(actionCandidateTool(candidate), normalizeSemanticIdentity(candidate.label));
   }
-  return gateCollectionDetailDependencies(uniqueNames(dedupeEquivalentTools(tools, identities)));
+  // Pick one responsive copy of each list, then attach only its own detail before publication gating.
+  const candidates = dedupeEquivalentTools(tools, identities).flatMap((tool) => {
+    const detail = collectionDetails.get(tool);
+    return detail ? [tool, detail] : [tool];
+  });
+  return gateCollectionDetailDependencies(uniqueNames(candidates));
 }
 
 /**

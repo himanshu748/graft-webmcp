@@ -412,6 +412,33 @@ describe("i18n snapshot lang, naming, transliteration and deduplication", () => 
     expect(searchTools[1]?.description).toContain("“Masse”");
   });
 
+  it("keeps each distinct detail behind its own list when the rows have identical text", () => {
+    const document = inlineDocument(
+      `<main>
+         <div id="machine-records">
+           <div class="machine-record" data-machine-id="one"></div>
+           <div class="machine-record" data-machine-id="two"></div>
+           <div class="machine-record" data-machine-id="three"></div>
+         </div>
+         <div id="other-records">
+           <div class="machine-record" data-machine-id="four"></div>
+           <div class="machine-record" data-machine-id="five"></div>
+           <div class="machine-record" data-machine-id="six"></div>
+         </div>
+       </main>`,
+      "/machines.html",
+    );
+
+    const tools = deriveTools(document);
+    const details = tools.filter((tool) => tool.binding.kind === "collection_item");
+    expect(details.map((tool) => tool.selector)).toEqual(["#machine-records", "#other-records"]);
+    for (const detail of details) {
+      const list = tools.find((tool) => tool.binding.kind === "collection" && tool.selector === detail.selector);
+      expect(list?.status).toBe("held");
+      expect(detail.status).toBe("held");
+    }
+  });
+
   it("collapses genuinely repeated responsive copies across forms, collections and tables", () => {
     const document = inlineDocument(
       `<!doctype html><html lang="en"><head><title>Responsive control</title></head><body>
