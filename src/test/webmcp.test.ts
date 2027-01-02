@@ -279,6 +279,28 @@ describe("LocalModelContext", () => {
     await registry.dispose();
     expect(await live.getTools()).toEqual([]);
   });
+
+  it("dispatches toolchange and disposes cleanly when global Event is stubbed from JSDOM", async () => {
+    const dom = new JSDOM("<!doctype html><html><body></body></html>");
+    vi.stubGlobal("Event", dom.window.Event);
+    try {
+      const context = createLocalModelContext();
+      const seenTypes: string[] = [];
+      context.addEventListener("toolchange", (event) => seenTypes.push(event.type));
+
+      const controller = new AbortController();
+      await context.registerTool(makeDescriptor("list_books"), { signal: controller.signal });
+      controller.abort();
+      await context.registerTool(makeDescriptor("list_books"));
+      context.dispose();
+
+      expect(seenTypes).toEqual(["toolchange", "toolchange", "toolchange", "toolchange"]);
+      expect(context.disposed).toBe(true);
+      expect(await context.getTools()).toEqual([]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
 
 describe("installLocalModelContext", () => {

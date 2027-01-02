@@ -11,12 +11,9 @@ import { sanitizeFixtureHtml } from "../sanitize";
 import { compileDocument, deriveToolsFromSnapshot } from "./derive";
 import { snapshotFingerprint } from "./snapshot";
 import { executeTool } from "./execute";
-import type {
-  GraftTool,
-  ModelContextLike,
-  ModelContextToolDescriptor,
-} from "./types";
+import type { GraftLifecycleEvent, GraftTool } from "./types";
 import { WebMCPRegistry } from "./webmcp";
+import { createLocalModelContext } from "../test/webmcp";
 
 function loadFixtureHtml(filename: string): string {
   return readFileSync(new URL(`../../public/fixtures/${filename}`, import.meta.url), "utf8");
@@ -36,25 +33,6 @@ function requireTool(tools: readonly GraftTool[], name: string): GraftTool {
   const tool = tools.find((candidate) => candidate.name === name);
   expect(tool, `expected tool ${name}`).toBeDefined();
   return tool as GraftTool;
-}
-
-class FakeModelContext extends EventTarget implements ModelContextLike {
-  descriptors = new Map<string, ModelContextToolDescriptor>();
-
-  registerTool = vi.fn(
-    async (descriptor: ModelContextToolDescriptor, options?: { signal?: AbortSignal }) => {
-      this.descriptors.set(descriptor.name, descriptor);
-      options?.signal?.addEventListener(
-        "abort",
-        () => this.descriptors.delete(descriptor.name),
-        { once: true },
-      );
-    },
-  );
-
-  unregisterTool = vi.fn(async (name: string) => {
-    this.descriptors.delete(name);
-  });
 }
 
 describe("definition-list lookup recipe (R5)", () => {
@@ -559,10 +537,27 @@ describe("definition-list lookup recipe (R5)", () => {
       "lookup_shipping_faq",
     ]);
 
-    const context = new FakeModelContext();
-    const registry = new WebMCPRegistry({ modelContext: context, root: document });
+    const context = createLocalModelContext();
+    const events: GraftLifecycleEvent[] = [];
+    const registry = new WebMCPRegistry({
+      modelContext: context,
+      root: document,
+      onEvent: (event) => events.push(event),
+    });
     const report = await registry.register(r5Tools);
     expect(report.registered).toEqual(["lookup_technical_specs", "lookup_shipping_faq"]);
+    expect((await context.getTools()).map((tool) => tool.name)).toEqual([
+      "lookup_technical_specs",
+      "lookup_shipping_faq",
+    ]);
+    expect(events).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: "tools_changed",
+          names: ["lookup_technical_specs", "lookup_shipping_faq"],
+        }),
+      ]),
+    );
     expect(context.descriptors.get("lookup_technical_specs")?.annotations).toEqual({
       readOnlyHint: true,
       untrustedContentHint: true,
@@ -578,6 +573,7 @@ describe("definition-list lookup recipe (R5)", () => {
       rows: [{ term: "Inputs", definitions: ["2 balanced XLR"] }],
     });
     await registry.dispose();
+    expect(await context.getTools()).toEqual([]);
 
     const handlers = createGraftHandlers(r5Tools, { root: document });
     const specsHandler = handlers.lookup_technical_specs;

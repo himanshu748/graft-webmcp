@@ -713,7 +713,7 @@ describe("WebMCP registry", () => {
     const cart = tools.find((candidate) => candidate.name === "add_to_demo_cart") as GraftTool;
     expect(cart).toMatchObject({ status: "held", readOnly: false, destructive: true });
 
-    const blockedContext = new FakeModelContext();
+    const blockedContext = createLocalModelContext();
     const blockedRegistry = new WebMCPRegistry({ modelContext: blockedContext, root: document });
     const initial = await blockedRegistry.register(tools);
     expect(initial.skipped).toContain("add_to_demo_cart");
@@ -740,7 +740,7 @@ describe("WebMCP registry", () => {
     await blockedRegistry.dispose();
 
     const confirm = vi.fn(async () => true);
-    const confirmedContext = new FakeModelContext();
+    const confirmedContext = createLocalModelContext();
     const confirmedRegistry = new WebMCPRegistry({
       modelContext: confirmedContext,
       root: document,
@@ -773,7 +773,7 @@ describe("WebMCP registry", () => {
       "/actions.html",
     );
     const actionTools = deriveTools(actionDocument);
-    const actionContext = new FakeModelContext();
+    const actionContext = createLocalModelContext();
     const actionRegistry = new WebMCPRegistry({
       modelContext: actionContext,
       root: actionDocument,

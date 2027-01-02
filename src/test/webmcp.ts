@@ -139,6 +139,39 @@ function awaitWithAbort<T>(run: () => Promise<T>, signal: AbortSignal): Promise<
   });
 }
 
+function resolveTargetEvent(): typeof Event | null {
+  const probe = new EventTarget();
+  if (typeof Event === "function") {
+    try {
+      probe.dispatchEvent(new Event("toolchange"));
+      return Event;
+    } catch {
+      // globalThis.Event was replaced with an incompatible cross-realm constructor (e.g. JSDOM).
+    }
+  }
+  const found: { ctor: typeof Event | null } = { ctor: null };
+  const controller = new AbortController();
+  controller.signal.addEventListener(
+    "abort",
+    (event) => {
+      found.ctor = event.constructor as typeof Event;
+    },
+    { once: true },
+  );
+  controller.abort();
+  if (found.ctor) {
+    try {
+      probe.dispatchEvent(new found.ctor("toolchange"));
+      return found.ctor;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+const TargetEvent = resolveTargetEvent();
+
 function readModelContext(host: object | undefined | null): ModelContextLike | undefined {
   return host ? (host as { modelContext?: ModelContextLike }).modelContext : undefined;
 }
@@ -196,14 +229,14 @@ export class LocalModelContext extends EventTarget implements ModelContextLike {
       const onAbort = (): void => {
         if (this.entries.get(entry.name) !== entry) return;
         this.entries.delete(entry.name);
-        this.dispatchEvent(new Event("toolchange"));
+        this.dispatchToolChange();
       };
       entry.onAbort = onAbort;
       this.signals.push(signal);
       signal.addEventListener("abort", onAbort, { once: true });
     }
 
-    this.dispatchEvent(new Event("toolchange"));
+    this.dispatchToolChange();
   }
 
   async unregisterTool(name: string): Promise<void> {
@@ -212,7 +245,7 @@ export class LocalModelContext extends EventTarget implements ModelContextLike {
     if (!entry) return;
     this.detach(entry);
     this.entries.delete(name);
-    this.dispatchEvent(new Event("toolchange"));
+    this.dispatchToolChange();
   }
 
   async getTools(): Promise<ModelContextToolDescriptor[]> {
@@ -253,7 +286,11 @@ export class LocalModelContext extends EventTarget implements ModelContextLike {
     for (const entry of this.entries.values()) this.detach(entry);
     this.entries.clear();
     this.disposalController.abort(new DOMException("ModelContext has been disposed.", "AbortError"));
-    if (hadTools) this.dispatchEvent(new Event("toolchange"));
+    if (hadTools) this.dispatchToolChange();
+  }
+
+  private dispatchToolChange(): void {
+    if (TargetEvent) this.dispatchEvent(new TargetEvent("toolchange"));
   }
 
   private detach(entry: RegisteredToolEntry): void {
