@@ -891,7 +891,8 @@ function snapshotSearchForms(root: ParentNode): SearchFormSnapshot[] {
       id: stableId("search", selectorInfo.selector, inputSelectorInfo.selector),
       label: searchLabel(form, input),
       lang,
-      formAction: sanitizePageText(liveEndpoint ?? form.getAttribute("action") ?? "", 200) || undefined,
+      // The native action resolves relative URLs against the document base without changing path or query case.
+      formAction: sanitizePageText(liveEndpoint ?? form.action, 200) || undefined,
       selector: selectorInfo.selector,
       inputSelector: inputSelectorInfo.selector,
       inputName: input.name || "query",

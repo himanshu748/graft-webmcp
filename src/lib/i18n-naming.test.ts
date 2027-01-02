@@ -315,6 +315,25 @@ describe("i18n snapshot lang, naming, transliteration and deduplication", () => 
     expect(deriveToolsFromSnapshot(stored).some((tool) => tool.recipe === "R1")).toBe(false);
   });
 
+  it("collapses resolved form destinations without folding paths or query values", () => {
+    const document = inlineDocument(
+      `<base href="/catalog/">
+       <form role="search" action="s?q=A"><input name="q"></form>
+       <form role="search" action="/catalog/s?q=A"><input name="q"></form>
+       <form role="search" action="https://graft.test/catalog/s?q=A"><input name="q"></form>
+       <form role="search" action="S?q=A"><input name="q"></form>
+       <form role="search" action="s?q=a"><input name="q"></form>`,
+      "/responsive.html",
+    );
+
+    const searches = deriveTools(document).filter((tool) => tool.recipe === "R1");
+    expect(searches.map((tool) => document.querySelector<HTMLFormElement>(tool.selector)?.action)).toEqual([
+      "https://graft.test/catalog/s?q=A",
+      "https://graft.test/catalog/S?q=A",
+      "https://graft.test/catalog/s?q=a",
+    ]);
+  });
+
   it("keeps case-sensitive search destinations separate and collapses exact copies", async () => {
     const document = inlineDocument(
       `<form role="search" action="/Search"><input name="q" type="search"></form>
