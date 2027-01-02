@@ -14,6 +14,7 @@ import {
 import {
   collectionNoun,
   collectionNounInfo,
+  definitionListNoun,
   deriveSnapshot,
   searchNoun,
   tableNoun,
@@ -22,10 +23,12 @@ import type {
   ActionCandidateSnapshot,
   CollectionSnapshot,
   ConfidenceResult,
+  DefinitionListSnapshot,
   GraftTool,
   JsonSchema,
   LocalActionSnapshot,
   PageSnapshot,
+  PageSnapshotInput,
   SearchFormSnapshot,
   SearchFormFieldSnapshot,
   SectionGroupSnapshot,
@@ -76,7 +79,7 @@ function withConfidence(
   };
 }
 
-function summaryTool(snapshot: PageSnapshot): GraftTool {
+function summaryTool(snapshot: PageSnapshotInput): GraftTool {
   const confidence = scoreConfidence({ overrideScore: 100 });
   return withConfidence(
     {
@@ -98,7 +101,7 @@ function summaryTool(snapshot: PageSnapshot): GraftTool {
   );
 }
 
-function outlineTool(snapshot: PageSnapshot): GraftTool | null {
+function outlineTool(snapshot: PageSnapshotInput): GraftTool | null {
   if (snapshot.headings.length < 2) return null;
   const confidence = scoreConfidence({
     accessibleName: "Heading text provides an accessible outline",
@@ -524,6 +527,70 @@ function tableDetailTool(table: TableSnapshot): GraftTool | null {
   );
 }
 
+function humanDefinitionLabel(list: DefinitionListSnapshot, noun: string): string {
+  if (list.labelSource === "semantic" && list.label) {
+    return sanitizePageText(list.label, 80);
+  }
+  return noun.replace(/_/g, " ");
+}
+
+function definitionListTool(list: DefinitionListSnapshot): GraftTool {
+  const noun = normalizeToolName(definitionListNoun(list), "definitions");
+  const confidence = scoreConfidence({
+    accessibleName:
+      list.labelSource === "semantic"
+        ? `Definition list is labelled “${sanitizePageText(list.label, 60)}”`
+        : false,
+    stableSelector: list.selectorStable ? "Definition list selector resolves uniquely" : false,
+    positionalSelector: !list.selectorStable
+      ? "Definition list requires a positional selector"
+      : false,
+    unambiguousRecipe: "Native definition list pairs terms with descriptions",
+    fullyTypedInputs: "Lookup term and pagination map to typed parameters",
+    classNameInference:
+      list.labelSource === "classes"
+        ? `Name came from the class attribute “${sanitizePageText(list.label, 40)}”, not from page semantics`
+        : false,
+    ambiguousRepeat: list.hasDuplicateTerms
+      ? list.labelSource === "fallback"
+        ? "Definition list carries no heading or accessible name and repeats one or more terms"
+        : "One or more terms are repeated in this definition list"
+      : list.labelSource === "fallback"
+        ? "Definition list carries no heading or accessible name"
+        : false,
+  });
+  return withConfidence(
+    {
+      id: list.id,
+      name: normalizeToolName(`lookup_${noun}`, "lookup_definitions"),
+      description: `Look up terms and definitions in ${humanDefinitionLabel(list, noun)} on the current page. Pass an optional term for a case-insensitive lookup, or omit term and use offset and limit to list visible entries. Returns structured, untrusted page content and never changes the page.`,
+      inputSchema: {
+        type: "object",
+        properties: {
+          term: {
+            type: "string",
+            description:
+              "Optional term or question to look up (case-insensitive). Omit to list visible entries.",
+            minLength: 1,
+            maxLength: 200,
+          },
+          ...PAGINATION_PROPERTIES,
+        },
+        additionalProperties: false,
+      },
+      recipe: "R5",
+      selector: list.selector,
+      fallbackSelectors: [],
+      action: "read",
+      readOnly: true,
+      destructive: false,
+      origin: "derived",
+      binding: { kind: "definition_list" },
+    },
+    confidence,
+  );
+}
+
 function localActionTool(action: LocalActionSnapshot): GraftTool {
   const confidence = scoreConfidence({ overrideScore: 55 });
   confidence.reasons.push(
@@ -728,7 +795,7 @@ function rowSignature(rows: readonly { fields: Record<string, string>; text: str
     .join("||");
 }
 
-export function deriveToolsFromSnapshot(snapshot: PageSnapshot): GraftTool[] {
+export function deriveToolsFromSnapshot(snapshot: PageSnapshotInput): GraftTool[] {
   const tools: GraftTool[] = [summaryTool(snapshot)];
   const identities = new Map<GraftTool, string>();
   const add = (tool: GraftTool, ...parts: Array<string | number>) => {
@@ -775,6 +842,9 @@ export function deriveToolsFromSnapshot(snapshot: PageSnapshot): GraftTool[] {
       add(detail, labelKey, rowSignature(table.rows, keyField));
     }
   }
+  for (const list of snapshot.definitionLists ?? []) {
+    tools.push(definitionListTool(list));
+  }
   tools.push(...snapshot.localActions.map(localActionTool));
   for (const candidate of snapshot.actionCandidates) {
     add(actionCandidateTool(candidate), normalizeSemanticIdentity(candidate.label));
@@ -805,6 +875,7 @@ function dedupeEquivalentTools(
       identities.get(tool) ?? "",
       tool.recipe === "R8" ? tool.selector : "",
       tool.recipe === "R8" ? JSON.stringify(tool.binding) : "",
+      tool.recipe === "R5" ? tool.selector : "",
     ].join("|");
     const existing = byShape.get(shape);
     if (!existing) {

@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Malformed and Hidden Definition Lists Fixture</title>
+</head>
+<body>
+  <main>
+    <h1>Malformed and hidden definition lists</h1>
+    <p>Synthetic offline fixture where every definition list is malformed, hidden, ignored or non-content.</p>
+
+    <dl id="empty-dl" class="case-empty"></dl>
+
+    <dl id="terms-only" class="case-terms-only">
+      <dt>Alpha</dt>
+      <dt>Beta</dt>
+    </dl>
+
+    <dl id="orphan-dd-only" class="case-orphan-dd">
+      <dd>Indented note one</dd>
+      <dd>Indented note two</dd>
+    </dl>
+
+    <dl id="leading-orphan" class="case-leading-orphan">
+      <dd>Stray leading value</dd>
+      <dt>Inputs</dt>
+      <dd>2</dd>
+      <dt>Outputs</dt>
+      <dd>2</dd>
+    </dl>
+
+    <dl id="dangling-dt" class="case-dangling-dt">
+      <dt>Inputs</dt>
+      <dd>2</dd>
+      <dt>Outputs</dt>
+      <dd>2</dd>
+      <dt>Pending spec</dt>
+    </dl>
+
+    <dl id="mixed-children" class="case-mixed">
+      <div><dt>Inputs</dt><dd>2</dd></div>
+      <dt>Outputs</dt>
+      <dd>2</dd>
+    </dl>
+
+    <dl id="invalid-child" class="case-invalid-child">
+      <p>Unexpected paragraph child</p>
+      <dt>Inputs</dt>
+      <dd>2</dd>
+      <dt>Outputs</dt>
+      <dd>2</dd>
+    </dl>
+
+    <dl id="invalid-div" class="case-invalid-div">
+      <div><p>Not a dt/dd pair</p></div>
+      <div><dt>Inputs</dt><dd>2</dd></div>
+      <div><dt>Outputs</dt><dd>2</dd></div>
+    </dl>
+
+    <dl id="stray-text" class="case-stray-text">
+      Stray bare text
+      <dt>Inputs</dt>
+      <dd>2</dd>
+      <dt>Outputs</dt>
+      <dd>2</dd>
+    </dl>
+
+    <dl id="empty-value" class="case-empty-value">
+      <dt>Inputs</dt>
+      <dd>   </dd>
+      <dt>Outputs</dt>
+      <dd>2</dd>
+    </dl>
+
+    <dl id="empty-term" class="case-empty-term">
+      <dt>:</dt>
+      <dd>2</dd>
+      <dt>Outputs</dt>
+      <dd>2</dd>
+    </dl>
+
+    <dl id="single-entry" class="case-single">
+      <dt>Author</dt>
+      <dd>Only one pair</dd>
+    </dl>
+
+    <dl id="collapsed-faq" class="case-collapsed-faq">
+      <dt>Question one</dt>
+      <dd hidden>Hidden answer one</dd>
+      <dt>Question two</dt>
+      <dd hidden>Hidden answer two</dd>
+    </dl>
+
+    <dl id="hidden-dl" class="case-hidden-dl" hidden>
+      <dt>Secret one</dt>
+      <dd>Hidden value one</dd>
+      <dt>Secret two</dt>
+      <dd>Hidden value two</dd>
+    </dl>
+
+    <dl id="aria-hidden-dl" class="case-aria-hidden" aria-hidden="true">
+      <dt>Aria hidden one</dt>
+      <dd>Hidden value one</dd>
+      <dt>Aria hidden two</dt>
+      <dd>Hidden value two</dd>
+    </dl>
+
+    <section class="case-hidden-ancestor" hidden>
+      <dl id="ancestor-hidden-dl">
+        <dt>Hidden ancestor one</dt>
+        <dd>Value one</dd>
+        <dt>Hidden ancestor two</dt>
+        <dd>Value two</dd>
+      </dl>
+    </section>
+
+    <div class="case-css-hidden" style="display: none">
+      <dl id="css-hidden-dl">
+        <dt>CSS hidden one</dt>
+        <dd>Value one</dd>
+        <dt>CSS hidden two</dt>
+        <dd>Value two</dd>
+      </dl>
+    </div>
+
+    <details class="case-closed-details">
+      <summary>Collapsed specifications</summary>
+      <dl id="details-hidden-dl">
+        <dt>Collapsed one</dt>
+        <dd>Value one</dd>
+        <dt>Collapsed two</dt>
+        <dd>Value two</dd>
+      </dl>
+    </details>
+
+    <div class="case-ignored" data-graft-ignore>
+      <dl id="ignored-dl">
+        <dt>Ignored one</dt>
+        <dd>Value one</dd>
+        <dt>Ignored two</dt>
+        <dd>Value two</dd>
+      </dl>
+    </div>
+
+    <form class="case-form-layout">
+      <dl id="form-layout-dl">
+        <dt><label for="field-a">Email</label></dt>
+        <dd><input id="field-a" name="email" type="email"></dd>
+        <dt><label for="field-b">Plan</label></dt>
+        <dd><select id="field-b" name="plan"><option value="pro">Pro</option></select></dd>
+      </dl>
+    </form>
+  </main>
+
+  <footer>
+    <dl id="chrome-footer-dl">
+      <dt>Support</dt>
+      <dd>Email</dd>
+      <dt>Hours</dt>
+      <dd>9 to 5</dd>
+    </dl>
+  </footer>
+</body>
+</html>
