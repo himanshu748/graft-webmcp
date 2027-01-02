@@ -92,6 +92,41 @@ describe("WebMCP verifier endpoint contracts", () => {
     ]));
   });
 
+  it("warns without failing when a non-read-only tool omits consequentialHint", async () => {
+    nativeTools.mockResolvedValue(report([{
+      ...goodTool,
+      name: "add_to_demo_cart",
+      annotations: { readOnlyHint: false, untrustedContentHint: true },
+    }]));
+    const result = await call({ url: "https://example.com" });
+    expect(result).toMatchObject({
+      status: 200,
+      body: {
+        verdict: "pass",
+        findings: [],
+        warnings: [
+          {
+            name: "add_to_demo_cart",
+            warnings: [expect.stringContaining("consequentialHint")],
+          },
+        ],
+      },
+    });
+  });
+
+  it("emits no warning when a non-read-only tool declares consequentialHint", async () => {
+    nativeTools.mockResolvedValue(report([{
+      ...goodTool,
+      name: "add_to_demo_cart",
+      annotations: { readOnlyHint: false, untrustedContentHint: true, consequentialHint: true },
+    }]));
+    const result = await call({ url: "https://example.com" });
+    expect(result).toMatchObject({
+      status: 200,
+      body: { verdict: "pass", findings: [], warnings: [] },
+    });
+  });
+
   it("detects duplicate names even when each individual schema is valid", async () => {
     nativeTools.mockResolvedValue(report([goodTool, { ...goodTool, description: "Another tool." }]));
     const result = await call({ url: "https://example.com" });

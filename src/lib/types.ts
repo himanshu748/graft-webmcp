@@ -250,6 +250,7 @@ export interface ToolExecutionContext {
 export interface ModelContextToolAnnotations {
   readOnlyHint: boolean;
   untrustedContentHint: boolean;
+  consequentialHint?: boolean;
 }
 
 export interface ModelContextToolDescriptor {

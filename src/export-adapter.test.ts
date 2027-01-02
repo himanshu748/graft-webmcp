@@ -24,6 +24,7 @@ const descriptors: GraftExportDescriptor[] = [
 const handler = async () => ({ ok: true, message: "ok" });
 
 interface GeneratedAdapterModule {
+  graftTools: GraftExportTool[];
   registerGraftTools(options?: {
     handlers?: Readonly<Record<string, GraftExportHandler | undefined>>;
     confirm?: (request: {
@@ -278,6 +279,11 @@ describe("exported adapter registration", () => {
       const blockedReport = await adapter.registerGraftTools({
         handlers: { apply_patch: ownerHandler },
       });
+      expect(registered?.annotations).toEqual({
+        readOnlyHint: false,
+        untrustedContentHint: true,
+        consequentialHint: true,
+      });
       await expect(registered?.execute({ target: "PATCH-104" }, {})).resolves.toMatchObject({
         isError: true,
         structuredContent: {
@@ -361,6 +367,66 @@ describe("exported adapter registration", () => {
 
     expect(source).toContain("Local page effects: show_capability");
     expect(source).toContain("No exported tool performs a consequential mutation");
+    expect(source).toContain('"consequentialHint": false');
+    expect(source).not.toContain('"consequentialHint": true');
     expect(source).not.toContain("Held until you opt in");
   });
+
+  it("omits consequentialHint on safe reads and preserves it through registerExportedTools", async () => {
+    const safeRead: GraftExportTool = {
+      name: "list_products",
+      description: "Return the structured product collection.",
+      inputSchema: { type: "object", properties: {}, additionalProperties: false },
+      annotations: { readOnlyHint: true, untrustedContentHint: true },
+      destructive: false,
+    };
+    const adapter = await importGeneratedAdapter([safeRead]);
+    expect(adapter.graftTools[0]?.annotations).toEqual({
+      readOnlyHint: true,
+      untrustedContentHint: true,
+    });
+
+    const registered: Array<GraftExportDescriptor & { execute: GraftExportHandler }> = [];
+    const writeDescriptor: GraftExportDescriptor = {
+      name: "add_to_demo_cart",
+      description: "Add an allowlisted device to the local demo cart.",
+      inputSchema: { type: "object", properties: {}, additionalProperties: false },
+      annotations: {
+        readOnlyHint: false,
+        untrustedContentHint: true,
+        consequentialHint: true,
+      },
+    };
+    const report = await registerExportedTools(
+      {
+        registerTool: (descriptor) => {
+          registered.push(descriptor);
+        },
+      },
+      [writeDescriptor],
+      { add_to_demo_cart: handler },
+    );
+    expect(report.registered).toEqual(["add_to_demo_cart"]);
+    expect(registered[0]?.annotations).toEqual({
+      readOnlyHint: false,
+      untrustedContentHint: true,
+      consequentialHint: true,
+    });
+  });
+  it("keeps exported annotations consistent for consequential tools", async () => {
+    const candidate: GraftExportTool = {
+      name: "reviewed_action",
+      description: "A reviewed action that requires confirmation.",
+      inputSchema: { type: "object", properties: {}, additionalProperties: false },
+      annotations: { readOnlyHint: true, untrustedContentHint: true, consequentialHint: true },
+      destructive: true,
+    };
+    const adapter = await importGeneratedAdapter([candidate]);
+    expect(adapter.graftTools[0]?.annotations).toEqual({
+      readOnlyHint: false,
+      untrustedContentHint: true,
+      consequentialHint: true,
+    });
+  });
+
 });

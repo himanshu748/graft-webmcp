@@ -104,7 +104,12 @@ async function boot() {
         name: heldWrite.name,
         description: heldWrite.description,
         inputSchema: heldWrite.inputSchema,
-        annotations: heldWrite.annotations ?? { readOnlyHint: false, untrustedContentHint: true },
+        annotations: {
+          readOnlyHint: false,
+          untrustedContentHint: true,
+          ...heldWrite.annotations,
+          consequentialHint: heldWrite.annotations?.consequentialHint ?? true,
+        },
         execute: addToCart,
       },
       {},
