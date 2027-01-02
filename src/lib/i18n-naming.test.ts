@@ -296,6 +296,19 @@ describe("i18n snapshot lang, naming, transliteration and deduplication", () => 
     });
   });
 
+  it("keeps case-sensitive search destinations separate and collapses exact copies", () => {
+    const document = inlineDocument(
+      `<form role="search" action="/Search"><input name="q" type="search"></form>
+       <form role="search" action="/search"><input name="q" type="search"></form>
+       <form role="search" action="/Search"><input name="q" type="search"></form>`,
+      "/case-sensitive-actions.html",
+    );
+
+    const searches = deriveTools(document).filter((tool) => tool.recipe === "R1");
+    expect(searches.map((tool) => document.querySelector(tool.selector)?.getAttribute("action")))
+      .toEqual(["/Search", "/search"]);
+  });
+
   it("keeps distinct form actions separate while collapsing true duplicates with identical labels", () => {
     const document = inlineDocument(
       `<!doctype html><html lang="ja"><head><title>検索テスト</title></head><body>

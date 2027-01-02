@@ -745,7 +745,8 @@ export function deriveToolsFromSnapshot(snapshot: PageSnapshot): GraftTool[] {
       .map((f) => `${f.key}:${f.name}:${f.control}:${normalizeSemanticIdentity(f.label)}:${(f.enum ?? []).join(",")}`)
       .sort()
       .join(",");
-    add(searchTool(form), form.verb, normalizeSemanticIdentity(form.label), normalizeSemanticIdentity(form.formAction ?? ""), fields);
+    // Labels can be case-folded, but URL paths and query values can be case-sensitive.
+    add(searchTool(form), form.verb, normalizeSemanticIdentity(form.label), form.formAction ?? "", fields);
   }
   let navigationEmitted = false;
   for (const collection of snapshot.collections) {
