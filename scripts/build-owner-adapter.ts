@@ -12,7 +12,7 @@ const fromRoot = (...segments: string[]) => resolve(repositoryRoot, ...segments)
 const dom = new JSDOM("<!doctype html><html><body></body></html>");
 Object.assign(globalThis, { DOMParser: dom.window.DOMParser, Event: dom.window.Event });
 
-const { compileDocument } = await import("../src/lib/index.js");
+const { compileDocument, toolAnnotations } = await import("../src/lib/index.js");
 const { sanitizeFixtureHtml } = await import("../src/sanitize.js");
 const { buildAdapterModule } = await import("../src/export-adapter.js");
 
@@ -35,7 +35,7 @@ const manifest = {
     name: tool.name,
     description: tool.description,
     inputSchema: tool.inputSchema,
-    annotations: { readOnlyHint: tool.readOnly, untrustedContentHint: true },
+    annotations: toolAnnotations(tool),
     status: tool.status,
     recipe: tool.recipe,
     selector: tool.selector,
@@ -52,10 +52,13 @@ const exported = manifest.tools
   .map(({ status: _s, ...tool }) => tool);
 
 const runtimeSource = readFileSync(fromRoot("src/generated/graft-runtime.js"), "utf8");
+const outputPath = process.argv[2]
+  ? resolve(process.argv[2])
+  : fromRoot("examples/owner-site/graft-adapter.js");
 
-mkdirSync(fromRoot("examples/owner-site"), { recursive: true });
+mkdirSync(dirname(outputPath), { recursive: true });
 writeFileSync(
-  fromRoot("examples/owner-site/graft-adapter.js"),
+  outputPath,
   buildAdapterModule(manifest, exported, runtimeSource),
 );
 
@@ -63,4 +66,6 @@ console.log(`derived ${compilation.tools.length} candidates`);
 for (const tool of compilation.tools) {
   console.log(`  ${tool.name.padEnd(22)} ${tool.status.padEnd(10)} ${tool.confidence}`);
 }
-console.log(`\nexported ${exported.length} tools to examples/owner-site/graft-adapter.js`);
+console.log(
+  `\nexported ${exported.length} tools to ${process.argv[2] ? outputPath : "examples/owner-site/graft-adapter.js"}`,
+);

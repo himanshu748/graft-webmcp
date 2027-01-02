@@ -10,10 +10,15 @@ import {
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { JSDOM } from "jsdom";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { inspectTool } from "../api/verify";
 
 const repositoryRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const cliPath = join(repositoryRoot, "scripts/build-adapter-from-html.ts");
+const ownerCliPath = join(repositoryRoot, "scripts/build-owner-adapter.ts");
+const ownerHtmlPath = join(repositoryRoot, "examples/owner-site/index.html");
+const ownerScriptPath = join(repositoryRoot, "examples/owner-site/owner.js");
 const viteNodePath = join(repositoryRoot, "node_modules/vite-node/vite-node.mjs");
 const fixturePath = join(repositoryRoot, "public/fixtures/catalog.html");
 const temporaryDirectories: string[] = [];
@@ -98,9 +103,29 @@ describe("HTML adapter review overlay", { timeout: CLI_TEST_TIMEOUT_MS }, () => 
       (tool: { name: string }) => tool.name === "add_to_demo_cart",
     );
     expect(reviewedCandidate.status).toBe("published");
+    expect(reviewedCandidate.annotations).toEqual({
+      readOnlyHint: false,
+      untrustedContentHint: true,
+      consequentialHint: true,
+    });
     expect(adapter.graftTools.map((tool: { name: string }) => tool.name)).toContain(
       "add_to_demo_cart",
     );
+    const exportedCart = adapter.graftTools.find(
+      (tool: { name: string }) => tool.name === "add_to_demo_cart",
+    );
+    expect(exportedCart.annotations).toEqual({
+      readOnlyHint: false,
+      untrustedContentHint: true,
+      consequentialHint: true,
+    });
+    const exportedProducts = adapter.graftTools.find(
+      (tool: { name: string }) => tool.name === "list_products",
+    );
+    expect(exportedProducts.annotations).toEqual({
+      readOnlyHint: true,
+      untrustedContentHint: true,
+    });
     expect(adapter.graftManifest.provenance.humanReview).toEqual({
       version: 1,
       file: basename(run.reviewPath as string),
@@ -126,6 +151,11 @@ describe("HTML adapter review overlay", { timeout: CLI_TEST_TIMEOUT_MS }, () => 
       (tool: { name: string }) => tool.name === "add_to_demo_cart",
     );
     expect(heldCandidate.status).toBe("held");
+    expect(heldCandidate.annotations).toEqual({
+      readOnlyHint: false,
+      untrustedContentHint: true,
+      consequentialHint: true,
+    });
     expect(adapter.graftTools.map((tool: { name: string }) => tool.name)).not.toContain(
       "add_to_demo_cart",
     );
@@ -315,5 +345,189 @@ describe("HTML adapter review overlay", { timeout: CLI_TEST_TIMEOUT_MS }, () => 
     expect(run.status).not.toBe(0);
     expect(run.stderr).toContain(error);
     expect(existsSync(run.outputPath)).toBe(false);
+  });
+
+  it("annotates held unbound actions with consequentialHint in manifest and reviewed export", async () => {
+    const source = `<!doctype html><html><head><title>Records</title></head><body>
+      <main><h1>Records</h1><button type="button">Delete invoice</button></main>
+    </body></html>`;
+    const unreviewed = runCli(undefined, undefined, source);
+    expect(unreviewed.status, unreviewed.stderr).toBe(0);
+    const unreviewedAdapter = await readAdapter(unreviewed.outputPath);
+    const heldAction = unreviewedAdapter.graftManifest.tools.find(
+      (tool: { name: string }) => tool.name === "delete_invoice",
+    );
+    expect(heldAction).toMatchObject({
+      status: "held",
+      readOnly: false,
+      destructive: true,
+      annotations: {
+        readOnlyHint: false,
+        untrustedContentHint: true,
+        consequentialHint: true,
+      },
+    });
+    expect(
+      unreviewedAdapter.graftTools.map((tool: { name: string }) => tool.name),
+    ).not.toContain("delete_invoice");
+    const safeRead = unreviewedAdapter.graftTools.find(
+      (tool: { name: string }) => tool.name === "get_page_summary",
+    );
+    expect(safeRead.annotations).toEqual({
+      readOnlyHint: true,
+      untrustedContentHint: true,
+    });
+
+    const reviewed = runCli(
+      { version: 1, decisions: [{ name: "delete_invoice", status: "published" }] },
+      undefined,
+      source,
+    );
+    expect(reviewed.status, reviewed.stderr).toBe(0);
+    const reviewedAdapter = await readAdapter(reviewed.outputPath);
+    const publishedAction = reviewedAdapter.graftTools.find(
+      (tool: { name: string }) => tool.name === "delete_invoice",
+    );
+    expect(publishedAction.annotations).toEqual({
+      readOnlyHint: false,
+      untrustedContentHint: true,
+      consequentialHint: true,
+    });
+  });
+
+  it("generates the owner adapter with consequentialHint on held add_to_demo_cart only", async () => {
+    const outputPath = join(createDirectory(), "owner-adapter.mjs");
+    const result = spawnSync(
+      process.execPath,
+      [viteNodePath, ownerCliPath, outputPath],
+      { cwd: repositoryRoot, encoding: "utf8" },
+    );
+    expect(result.status, result.stderr).toBe(0);
+
+    const adapter = await readAdapter(outputPath);
+    const cart = adapter.graftManifest.tools.find(
+      (tool: { name: string }) => tool.name === "add_to_demo_cart",
+    );
+    expect(cart).toMatchObject({
+      status: "held",
+      readOnly: false,
+      destructive: true,
+      annotations: {
+        readOnlyHint: false,
+        untrustedContentHint: true,
+        consequentialHint: true,
+      },
+    });
+    expect(adapter.graftTools.map((tool: { name: string }) => tool.name)).not.toContain(
+      "add_to_demo_cart",
+    );
+    for (const tool of adapter.graftTools) {
+      expect(tool.annotations).toEqual({
+        readOnlyHint: true,
+        untrustedContentHint: true,
+      });
+    }
+  });
+
+  it("manually registers add_to_demo_cart with consequentialHint from examples/owner-site/owner.js", async () => {
+    const dom = new JSDOM(readFileSync(ownerHtmlPath, "utf8"), {
+      url: "https://graft-owner-example.vercel.app/",
+    });
+    dom.window.Element.prototype.scrollIntoView = vi.fn();
+    const descriptors = new Map<
+      string,
+      {
+        name: string;
+        description: string;
+        inputSchema: unknown;
+        annotations?: Record<string, unknown>;
+        execute: (args: Record<string, unknown>) => Promise<unknown>;
+      }
+    >();
+    const modelContext = {
+      registerTool: vi.fn(
+        async (descriptor: {
+          name: string;
+          description: string;
+          inputSchema: unknown;
+          annotations?: Record<string, unknown>;
+          execute: (args: Record<string, unknown>) => Promise<unknown>;
+        }) => {
+          descriptors.set(descriptor.name, descriptor);
+        },
+      ),
+      unregisterTool: vi.fn(async (name: string) => {
+        descriptors.delete(name);
+      }),
+      getTools: vi.fn(async () => [...descriptors.values()]),
+    };
+    Object.defineProperty(dom.window.document, "modelContext", {
+      configurable: true,
+      value: modelContext,
+    });
+
+    const originalDocument = Object.getOwnPropertyDescriptor(globalThis, "document");
+    Object.defineProperty(globalThis, "document", {
+      configurable: true,
+      value: dom.window.document,
+    });
+
+    try {
+      await readAdapter(ownerScriptPath);
+      await vi.waitFor(() => {
+        expect(
+          dom.window.document.getElementById("owner-tool-status")?.textContent,
+        ).toContain("6 WebMCP tools live");
+      });
+
+      expect(
+        dom.window.document.getElementById("owner-tool-status")?.textContent,
+      ).toContain("5 registered from the Graft adapter, plus 1 owner-bound write");
+      expect(descriptors.get("add_to_demo_cart")?.annotations).toEqual({
+        readOnlyHint: false,
+        untrustedContentHint: true,
+        consequentialHint: true,
+      });
+      for (const readName of [
+        "get_page_summary",
+        "get_page_outline",
+        "search_catalog",
+        "list_products",
+        "get_product",
+      ]) {
+        expect(descriptors.get(readName)?.annotations).toEqual({
+          readOnlyHint: true,
+          untrustedContentHint: true,
+        });
+      }
+      for (const descriptor of descriptors.values()) {
+        const finding = inspectTool(
+          {
+            name: descriptor.name,
+            description: descriptor.description,
+            inputSchema: descriptor.inputSchema,
+            annotations: descriptor.annotations ?? null,
+          },
+          { inputSchema: true, annotations: true },
+        );
+        expect(finding.issues, descriptor.name).toEqual([]);
+        expect(finding.warnings, descriptor.name).toEqual([]);
+      }
+
+      await descriptors.get("add_to_demo_cart")?.execute({
+        product_id: "palm-relay",
+        quantity: 2,
+      });
+      expect(
+        dom.window.document.getElementById("owner-cart-items")?.textContent,
+      ).toContain("2 x Palm Relay ($118)");
+    } finally {
+      if (originalDocument) {
+        Object.defineProperty(globalThis, "document", originalDocument);
+      } else {
+        Reflect.deleteProperty(globalThis, "document");
+      }
+      dom.window.close();
+    }
   });
 });
