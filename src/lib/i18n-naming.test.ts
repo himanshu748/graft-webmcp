@@ -3,7 +3,7 @@ import { JSDOM } from "jsdom";
 import { describe, expect, it } from "vitest";
 
 import catalogHtml from "../data/fixtureHtml/catalog.html?raw";
-import { compileDocument, deriveTools, toolSetFingerprint } from "./derive";
+import { compileDocument, deriveTools, deriveToolsFromSnapshot, toolSetFingerprint } from "./derive";
 import { executeTool } from "./execute";
 import type { GraftTool } from "./types";
 
@@ -294,6 +294,25 @@ describe("i18n snapshot lang, naming, transliteration and deduplication", () => 
       total: 1,
       rows: [{ grosse: "Groß", stuckzahl: "10", strasse: "Mühlstraße 4" }],
     });
+  });
+
+  it("skips search forms without usable fields and keeps ID-only inputs", async () => {
+    const document = inlineDocument(
+      `<form id="lookup" role="search"><input aria-label="検索"></form>
+       <form role="search"><input aria-label="検索"><input name="category" disabled></form>
+       <form id="catalog" role="search"><input id="term" aria-label="検索"></form>`,
+      "/search-fields.html",
+    );
+
+    const { snapshot, tools } = compileDocument(document);
+    const searches = tools.filter((tool) => tool.recipe === "R1");
+    expect(searches.map((tool) => tool.selector)).toEqual(["#catalog"]);
+    const result = await executeTool(searches[0], { term: "本" }, { root: document, settleQuietMs: 0 });
+    expect(result.ok).toBe(true);
+    expect(document.querySelector<HTMLInputElement>("#term")?.value).toBe("本");
+
+    const stored = { ...snapshot, searchForms: snapshot.searchForms.map((form) => ({ ...form, fields: [] })) };
+    expect(deriveToolsFromSnapshot(stored).some((tool) => tool.recipe === "R1")).toBe(false);
   });
 
   it("keeps case-sensitive search destinations separate and collapses exact copies", async () => {

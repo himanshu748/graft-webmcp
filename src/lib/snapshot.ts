@@ -828,7 +828,7 @@ function searchFields(form: HTMLFormElement, primaryInput: HTMLInputElement): Se
       }
     }
     const rawKey = control.getAttribute("name") || control.id;
-    if (!rawKey) continue;
+    if (!rawKey || control.matches(":disabled, [readonly]") || !isElementVisible(control)) continue;
     const baseKey = normalizeParameterName(rawKey, control === primaryInput ? "query" : `field_${fields.length + 1}`);
     let key = baseKey;
     let suffix = 2;
@@ -879,6 +879,8 @@ function snapshotSearchForms(root: ParentNode): SearchFormSnapshot[] {
         ? inputs.find((c) => isElementVisible(c) && ["text", "search"].includes((c.getAttribute("type") ?? "text").toLowerCase()))
         : undefined);
     if (!input || input.disabled) continue;
+    const fields = searchFields(form, input);
+    if (!fields.length) continue;
     const selectorInfo = createSelector(form);
     const inputSelectorInfo = createSelector(input);
     const liveEndpoint = form.getAttribute("data-graft-action");
@@ -896,7 +898,7 @@ function snapshotSearchForms(root: ParentNode): SearchFormSnapshot[] {
       accessibleName: getAccessibleName(input),
       selectorStable: selectorInfo.stable && inputSelectorInfo.stable,
       verb: searchVerb(form),
-      fields: searchFields(form, input),
+      fields,
       liveEndpoint,
     });
   }

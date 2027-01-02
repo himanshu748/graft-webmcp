@@ -808,6 +808,7 @@ export function deriveToolsFromSnapshot(snapshot: PageSnapshotInput): GraftTool[
     tools.push(sectionGroupTool(group), showSectionTool(group));
   }
   for (const form of snapshot.searchForms) {
+    if (!form.fields.length) continue; // Older snapshots can include a form with no usable controls.
     const fields = form.fields
       .map((f) => `${f.key}:${f.name}:${f.control}:${normalizeSemanticIdentity(f.label)}:${(f.enum ?? []).join(",")}`)
       .sort()
