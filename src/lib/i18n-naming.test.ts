@@ -307,7 +307,8 @@ describe("i18n snapshot lang, naming, transliteration and deduplication", () => 
     const { snapshot, tools } = compileDocument(document);
     const searches = tools.filter((tool) => tool.recipe === "R1");
     expect(searches.map((tool) => tool.selector)).toEqual(["#catalog"]);
-    const result = await executeTool(searches[0], { term: "本" }, { root: document, settleQuietMs: 0 });
+    const search = requireTool(searches, "search_site");
+    const result = await executeTool(search, { term: "本" }, { root: document, settleQuietMs: 0 });
     expect(result.ok).toBe(true);
     expect(document.querySelector<HTMLInputElement>("#term")?.value).toBe("本");
 
