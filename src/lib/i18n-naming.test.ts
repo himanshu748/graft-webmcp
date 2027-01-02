@@ -296,7 +296,7 @@ describe("i18n snapshot lang, naming, transliteration and deduplication", () => 
     });
   });
 
-  it("keeps case-sensitive search destinations separate and collapses exact copies", () => {
+  it("keeps case-sensitive search destinations separate and collapses exact copies", async () => {
     const document = inlineDocument(
       `<form role="search" action="/Search"><input name="q" type="search"></form>
        <form role="search" action="/search"><input name="q" type="search"></form>
@@ -305,8 +305,17 @@ describe("i18n snapshot lang, naming, transliteration and deduplication", () => 
     );
 
     const searches = deriveTools(document).filter((tool) => tool.recipe === "R1");
-    expect(searches.map((tool) => document.querySelector(tool.selector)?.getAttribute("action")))
-      .toEqual(["/Search", "/search"]);
+    expect(searches.map((tool) => tool.name)).toEqual(["search_site", "search_site_2"]);
+
+    const submitted: string[] = [];
+    for (const form of document.forms) {
+      form.addEventListener("submit", () => submitted.push(form.action));
+    }
+    for (const tool of searches) {
+      const result = await executeTool(tool, { q: "books" }, { root: document, settleQuietMs: 0 });
+      expect(result.ok).toBe(true);
+    }
+    expect(submitted).toEqual(["https://graft.test/Search", "https://graft.test/search"]);
   });
 
   it("keeps distinct form actions separate while collapsing true duplicates with identical labels", () => {
