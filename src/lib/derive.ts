@@ -812,7 +812,14 @@ export function deriveToolsFromSnapshot(snapshot: PageSnapshotInput): GraftTool[
       .sort()
       .join(",");
     // Labels can be case-folded, but URL paths and query values can be case-sensitive.
-    add(searchTool(form), form.verb, normalizeSemanticIdentity(form.label), form.formAction ?? "", fields);
+    add(
+      searchTool(form),
+      form.verb,
+      normalizeSemanticIdentity(form.label),
+      form.formAction ?? "",
+      form.formActionId ?? "",
+      fields,
+    );
   }
   const collectionDetails = new Map<GraftTool, GraftTool>();
   let navigationEmitted = false;

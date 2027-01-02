@@ -335,6 +335,31 @@ describe("i18n snapshot lang, naming, transliteration and deduplication", () => 
     ]);
   });
 
+  it("compares the entire destination even past a long encoded prefix", () => {
+    const prefix = "/" + "あ".repeat(23);
+    const document = inlineDocument(
+      `<form id="first" role="search" action="${prefix}/Search"><input name="q"></form>
+       <form id="copy" role="search" action="https://graft.test${prefix}/Search"><input name="q"></form>
+       <form id="other" role="search" action="${prefix}/search"><input name="q"></form>`,
+      "/long-actions.html",
+    );
+
+    const searches = deriveTools(document).filter((tool) => tool.recipe === "R1");
+    expect(searches.map((tool) => tool.selector)).toEqual(["#first", "#other"]);
+  });
+
+  it("resolves the action attribute when a named control shadows the form property", () => {
+    const document = inlineDocument(
+      `<form id="first" role="search" action="/s"><input name="action"></form>
+       <form id="copy" role="search" action="https://graft.test/s"><input name="action"></form>`,
+      "/named-control.html",
+    );
+    const first = document.querySelector("#first")!;
+    Object.defineProperty(first, "action", { value: first.querySelector("input") });
+
+    expect(deriveTools(document).filter((tool) => tool.recipe === "R1")).toHaveLength(1);
+  });
+
   it("keeps case-sensitive search destinations separate and collapses exact copies", async () => {
     const document = inlineDocument(
       `<form role="search" action="/Search"><input name="q" type="search"></form>

@@ -111,6 +111,7 @@ export interface SearchFormSnapshot {
   label: string;
   lang?: string;
   formAction?: string;
+  formActionId?: string;
   selector: string;
   inputSelector: string;
   inputName: string;

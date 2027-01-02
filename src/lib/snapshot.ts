@@ -867,6 +867,18 @@ function searchFields(form: HTMLFormElement, primaryInput: HTMLInputElement): Se
   return fields;
 }
 
+function resolvedSearchAction(form: HTMLFormElement): string {
+  // A control named "action" can shadow form.action.
+  const raw = form.getAttribute("action");
+  if (!raw) return form.ownerDocument.URL;
+  try {
+    return new URL(raw, form.ownerDocument.baseURI).href;
+  } catch {
+    // A detached document may have no usable base for a relative action.
+    return raw;
+  }
+}
+
 function snapshotSearchForms(root: ParentNode): SearchFormSnapshot[] {
   const forms: SearchFormSnapshot[] = [];
   for (const element of root.querySelectorAll("form")) {
@@ -884,6 +896,7 @@ function snapshotSearchForms(root: ParentNode): SearchFormSnapshot[] {
     const selectorInfo = createSelector(form);
     const inputSelectorInfo = createSelector(input);
     const liveEndpoint = form.getAttribute("data-graft-action");
+    const destination = liveEndpoint ?? resolvedSearchAction(form);
     const lang = form.hasAttribute("lang") || form.hasAttribute("xml:lang")
       ? readElementLang(form)
       : readElementLang(input);
@@ -891,8 +904,9 @@ function snapshotSearchForms(root: ParentNode): SearchFormSnapshot[] {
       id: stableId("search", selectorInfo.selector, inputSelectorInfo.selector),
       label: searchLabel(form, input),
       lang,
-      // The native action resolves relative URLs against the document base without changing path or query case.
-      formAction: sanitizePageText(liveEndpoint ?? form.action, 200) || undefined,
+      formAction: sanitizePageText(destination, 200) || undefined,
+      // Percent-encoding can push distinct paths or query values past the display limit.
+      formActionId: stableId(destination),
       selector: selectorInfo.selector,
       inputSelector: inputSelectorInfo.selector,
       inputName: input.name || "query",
