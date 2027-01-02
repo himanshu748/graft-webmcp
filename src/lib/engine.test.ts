@@ -711,6 +711,102 @@ describe("WebMCP registry", () => {
     await registry.dispose();
   });
 
+  it("sets consequentialHint for destructive writes while keeping held actions gated and confirmed", async () => {
+    const document = fixtureDocument(catalogHtml, "/fixtures/catalog.html");
+    const tools = deriveTools(document);
+    const cart = tools.find((candidate) => candidate.name === "add_to_demo_cart") as GraftTool;
+    expect(cart).toMatchObject({ status: "held", readOnly: false, destructive: true });
+
+    const blockedContext = new FakeModelContext();
+    const blockedRegistry = new WebMCPRegistry({ modelContext: blockedContext, root: document });
+    const initial = await blockedRegistry.register(tools);
+    expect(initial.skipped).toContain("add_to_demo_cart");
+    expect(blockedContext.descriptors.has("add_to_demo_cart")).toBe(false);
+    expect(blockedContext.descriptors.get("list_products")?.annotations).toEqual({
+      readOnlyHint: true,
+      untrustedContentHint: true,
+    });
+
+    const approvedTools = tools.map((tool) =>
+      tool.name === "add_to_demo_cart" ? { ...tool, status: "published" as const } : tool,
+    );
+    await blockedRegistry.replace(approvedTools);
+    expect(blockedContext.descriptors.get("add_to_demo_cart")?.annotations).toEqual({
+      readOnlyHint: false,
+      untrustedContentHint: true,
+      consequentialHint: true,
+    });
+    const blocked = await blockedContext.descriptors
+      .get("add_to_demo_cart")
+      ?.execute({ product_id: "palm-relay", quantity: 2 });
+    expect(blocked?.isError).toBe(true);
+    expect(document.querySelector("output")?.textContent).toContain("Cart is empty");
+    await blockedRegistry.dispose();
+
+    const confirm = vi.fn(async () => true);
+    const confirmedContext = new FakeModelContext();
+    const confirmedRegistry = new WebMCPRegistry({
+      modelContext: confirmedContext,
+      root: document,
+      confirm,
+    });
+    await confirmedRegistry.register(approvedTools);
+    const confirmed = await confirmedContext.descriptors
+      .get("add_to_demo_cart")
+      ?.execute({ product_id: "palm-relay", quantity: 2 });
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(confirmed?.isError).toBeUndefined();
+    expect(document.querySelector("output")?.textContent).toContain("2 × Palm Relay");
+    await confirmedRegistry.dispose();
+
+    const actionDocument = fixtureDocument(
+      `<!doctype html><html><head><title>Actions</title></head><body>
+        <main id="surface">
+          <h1>Actions</h1>
+          <section id="sec-one" data-graft-section="capability">
+            <h2>First capability</h2>
+            <p data-field="summary">Inspect local records.</p>
+          </section>
+          <section id="sec-two" data-graft-section="capability">
+            <h2>Second capability</h2>
+            <p data-field="summary">Review pending items.</p>
+          </section>
+          <button type="button">Delete invoice</button>
+        </main>
+      </body></html>`,
+      "/actions.html",
+    );
+    const actionTools = deriveTools(actionDocument);
+    const actionContext = new FakeModelContext();
+    const actionRegistry = new WebMCPRegistry({
+      modelContext: actionContext,
+      root: actionDocument,
+    });
+    const actionReport = await actionRegistry.register(actionTools);
+    expect(actionReport.skipped).toContain("delete_invoice");
+    expect(actionContext.descriptors.get("list_capabilities")?.annotations).toEqual({
+      readOnlyHint: true,
+      untrustedContentHint: true,
+    });
+    expect(actionContext.descriptors.get("show_capability")?.annotations).toEqual({
+      readOnlyHint: false,
+      untrustedContentHint: true,
+      consequentialHint: false,
+    });
+
+    await actionRegistry.replace(
+      actionTools.map((tool) =>
+        tool.name === "delete_invoice" ? { ...tool, status: "published" as const } : tool,
+      ),
+    );
+    expect(actionContext.descriptors.get("delete_invoice")?.annotations).toEqual({
+      readOnlyHint: false,
+      untrustedContentHint: true,
+      consequentialHint: true,
+    });
+    await actionRegistry.dispose();
+  });
+
   it("waits for delayed cleanup from an older registry before reusing tool names", async () => {
     const document = fixtureDocument(catalogHtml, "/fixtures/catalog.html");
     const summary = deriveTools(document).find(

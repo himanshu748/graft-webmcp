@@ -37,6 +37,7 @@ import {
   coerceToolArguments,
   executeTool,
   toContentResult,
+  toolAnnotations,
   WebMCPRegistry,
   type GraftLifecycleEvent,
   type GraftTool,
@@ -103,6 +104,11 @@ interface VerificationFinding {
   issues: string[];
 }
 
+interface VerificationWarning {
+  name: string;
+  warnings: string[];
+}
+
 interface VerificationDrift {
   missing: string[];
   added: string[];
@@ -120,6 +126,7 @@ interface VerificationReport {
   tools: string[];
   schemasVisible: number;
   findings: VerificationFinding[];
+  warnings?: VerificationWarning[];
   drift: VerificationDrift | null;
   userAgent: string;
 }
@@ -523,6 +530,11 @@ export function App() {
     useState<VerificationReport | null>(null);
   const [verificationFailure, setVerificationFailure] =
     useState<VerificationFailure | null>(null);
+  const verificationWarnings = verificationReport?.warnings ?? [];
+  const verificationWarningCount = verificationWarnings.reduce(
+    (total, warning) => total + warning.warnings.length,
+    0,
+  );
 
   const controlStateRef = useRef<ControlPlaneSnapshot>({
     sourceUrl: "",
@@ -893,6 +905,9 @@ export function App() {
           for (const finding of payload.findings ?? []) {
             lines.push(`Issue in ${finding.name}: ${finding.issues.join("; ")}`);
           }
+          for (const warning of payload.warnings ?? []) {
+            lines.push(`Warning in ${warning.name}: ${warning.warnings.join("; ")}`);
+          }
           return lines.join("\n");
         },
       },
@@ -1147,10 +1162,7 @@ export function App() {
         name: tool.name,
         description: tool.description,
         inputSchema: tool.inputSchema,
-        annotations: {
-          readOnlyHint: tool.readOnly,
-          untrustedContentHint: true,
-        },
+        annotations: toolAnnotations(tool),
         status: tool.status,
         recipe: tool.recipe,
         selector: tool.selector,
@@ -2608,9 +2620,12 @@ export function App() {
                             (total, finding) => total + finding.issues.length,
                             0,
                           )} issues
+                          {verificationWarningCount > 0 && (
+                            <> · {verificationWarningCount} warning{verificationWarningCount === 1 ? "" : "s"}</>
+                          )}
                         </span>
                       </div>
-                      {verificationReport.findings.length > 0 ? (
+                      {verificationReport.findings.length > 0 || verificationWarningCount > 0 ? (
                         <div className="verification-findings">
                           {verificationReport.findings.map((finding, index) => (
                             <div key={`${finding.name}-${index}`}>
@@ -2618,6 +2633,16 @@ export function App() {
                               <ul>
                                 {finding.issues.map((issue, issueIndex) => (
                                   <li key={`${issue}-${issueIndex}`}>{issue}</li>
+                                ))}
+                              </ul>
+                            </div>
+                          ))}
+                          {verificationWarnings.map((warning, index) => (
+                            <div key={`warning-${warning.name}-${index}`}>
+                              <code>{warning.name}</code>
+                              <ul>
+                                {warning.warnings.map((message, warningIndex) => (
+                                  <li key={`${message}-${warningIndex}`}><strong>Warning:</strong> {message}</li>
                                 ))}
                               </ul>
                             </div>
