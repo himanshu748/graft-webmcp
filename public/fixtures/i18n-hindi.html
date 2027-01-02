@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="hi">
+<head>
+  <meta charset="utf-8">
+  <title>नागरिक सेवा पोर्टल</title>
+</head>
+<body>
+  <header>
+    <div class="mobile-bar">
+      <form role="search" action="/hi/schemes" method="get" aria-label="योजनाएं खोजें">
+        <input name="q" type="search" aria-label="योजना का नाम">
+        <button type="submit">खोजें</button>
+      </form>
+    </div>
+  </header>
+  <main>
+    <h1>नागरिक सेवा पोर्टल</h1>
+    <section>
+      <h2>योजनाएं खोजें</h2>
+      <form role="search" action="/hi/schemes" method="get" aria-label="योजनाएं खोजें">
+        <input name="q" type="search" aria-label="योजना का नाम">
+        <button type="submit">खोजें</button>
+      </form>
+    </section>
+    <section>
+      <h2>कार्यालय खोजें</h2>
+      <form id="offices-search" role="search" action="/hi/offices" method="get" aria-label="कार्यालय खोजें">
+        <input name="q" type="search" aria-label="शहर या जिला">
+        <button type="submit">खोजें</button>
+      </form>
+    </section>
+    <section>
+      <h2>नवीनतम सूचनाएं</h2>
+      <ul id="notices" role="list">
+        <li role="listitem"><h3>आवास सहायता पंजीकरण</h3><p>अंतिम तिथि 20 मई</p></li>
+        <li role="listitem"><h3>छात्रवृत्ति नवीनीकरण</h3><p>ऑनलाइन आवेदन</p></li>
+        <li role="listitem"><h3>स्वास्थ्य शिविर सूचना</h3><p>जिला अस्पताल</p></li>
+      </ul>
+    </section>
+    <section>
+      <h2>लोकप्रिय सेवाएं</h2>
+      <ul>
+        <li><h3>जन्म प्रमाण पत्र</h3><p>डिजिटल प्रति</p></li>
+        <li><h3>आय प्रमाण पत्र</h3><p>तहसील पोर्टल</p></li>
+        <li><h3>निवास प्रमाण पत्र</h3><p>ऑनलाइन सत्यापन</p></li>
+      </ul>
+    </section>
+    <section>
+      <table id="service-fees">
+        <caption>शुल्क तालिका</caption>
+        <thead><tr><th>सेवा</th><th>शुल्क</th><th>अवधि</th></tr></thead>
+        <tbody>
+          <tr><td>जन्म प्रमाण पत्र</td><td>₹50</td><td>5 दिन</td></tr>
+          <tr><td>आय प्रमाण पत्र</td><td>₹30</td><td>7 दिन</td></tr>
+        </tbody>
+      </table>
+    </section>
+  </main>
+</body>
+</html>

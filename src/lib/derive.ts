@@ -1,7 +1,11 @@
 import { applyCollisionPenalty, scoreConfidence } from "./confidence";
 import {
+  hasNonAsciiLetters,
+  isNonEnglishLang,
   normalizeParameterName,
+  normalizeSemanticIdentity,
   normalizeToolName,
+  nounFromLabel,
   pluralize,
   sanitizePageText,
   singularize,
@@ -199,16 +203,25 @@ function showSectionTool(group: SectionGroupSnapshot): GraftTool {
   );
 }
 
+function shouldQuoteLabel(label: string, lang?: string): boolean {
+  return Boolean(label) && (hasNonAsciiLetters(label) || isNonEnglishLang(lang));
+}
+
+function shouldInflectEnglish(label: string, rawNoun: string, lang?: string): boolean {
+  return !isNonEnglishLang(lang) || normalizeToolName(nounFromLabel(label, ""), "") !== rawNoun;
+}
+
 function searchTool(form: SearchFormSnapshot): GraftTool {
   const rawNoun = normalizeToolName(searchNoun(form), "site");
-  const noun = form.verb === "filter" ? pluralize(rawNoun) : rawNoun;
-  const formSubject = sanitizePageText(form.label, 80)
-    .replace(/^(?:search|find|filter)\s+/i, "")
-    .trim();
+  const noun = form.verb === "filter" && shouldInflectEnglish(form.label, rawNoun, form.lang) ? pluralize(rawNoun) : rawNoun;
+  const cleanLabel = sanitizePageText(form.label, 80);
+  const formSubject = cleanLabel !== "site search" && shouldQuoteLabel(cleanLabel, form.lang)
+    ? `“${cleanLabel}”`
+    : cleanLabel.replace(/^(?:search|find|filter)\s+/i, "").trim();
   const properties: Record<string, JsonSchema> = {};
   const required: string[] = [];
   for (const field of form.fields) {
-    properties[field.key] = searchFieldSchema(field);
+    properties[field.key] = searchFieldSchema(field, form.lang);
     if (field.required) required.push(field.key);
   }
   const confidence = scoreConfidence({
@@ -253,8 +266,12 @@ function searchTool(form: SearchFormSnapshot): GraftTool {
   );
 }
 
-function searchFieldSchema(field: SearchFormFieldSnapshot): JsonSchema {
-  const description = sanitizePageText(field.label, 110) || field.key.replace(/_/g, " ");
+function searchFieldSchema(field: SearchFormFieldSnapshot, lang?: string): JsonSchema {
+  const cleanLabel = sanitizePageText(field.label, 110);
+  const description =
+    cleanLabel && shouldQuoteLabel(cleanLabel, lang)
+      ? `Value for the “${sanitizePageText(cleanLabel, 90)}” control.`
+      : cleanLabel || field.key.replace(/_/g, " ");
   if (field.control === "checkbox") {
     return { type: "boolean", description };
   }
@@ -280,14 +297,16 @@ function searchFieldSchema(field: SearchFormFieldSnapshot): JsonSchema {
  */
 function humanCollectionLabel(collection: CollectionSnapshot, noun: string): string {
   if (collection.labelSource === "semantic" && collection.label) {
-    return sanitizePageText(collection.label, 80);
+    const cleanLabel = sanitizePageText(collection.label, 80);
+    return shouldQuoteLabel(cleanLabel, collection.lang) ? `“${cleanLabel}”` : cleanLabel;
   }
   return noun.replace(/_/g, " ");
 }
 
 function collectionTool(collection: CollectionSnapshot): GraftTool {
   const nounInfo = collectionNounInfo(collection);
-  const noun = pluralize(normalizeToolName(nounInfo.noun, "items"));
+  const rawNoun = normalizeToolName(nounInfo.noun, "items");
+  const noun = nounInfo.source !== "label" || !isNonEnglishLang(collection.lang) ? pluralize(rawNoun) : rawNoun;
   const hasDistinguishingRows = collection.rows.every(
     (row) => Boolean(row.fields.title || row.fields.href),
   );
@@ -360,11 +379,15 @@ function stableRowKey(rows: CollectionSnapshot["rows"]): string | null {
   return null;
 }
 
-function collectionDetailTool(collection: CollectionSnapshot): GraftTool | null {
-  const keyField = stableRowKey(collection.rows);
-  if (!keyField) return null;
-  const noun = singularize(normalizeToolName(collectionNoun(collection), "item"));
+function collectionDetailTool(collection: CollectionSnapshot, keyField: string): GraftTool {
+  const rawNoun = normalizeToolName(collectionNoun(collection), "item");
+  const inflect = shouldInflectEnglish(collection.label, rawNoun, collection.lang);
+  const noun = inflect ? singularize(rawNoun) : rawNoun;
   const verb = /entry|article|guide/.test(noun) ? "read" : "get";
+  const label = collection.labelSource === "semantic" ? sanitizePageText(collection.label, 80) : "";
+  const quoted = shouldQuoteLabel(label, collection.lang);
+  const recordNoun = quoted && !inflect ? (verb === "read" ? "entry" : "item") : sanitizePageText(noun.replace(/_/g, " "), 50);
+  const collectionPhrase = quoted ? `“${label}”` : "the visible collection";
   const confidence = scoreConfidence({
     accessibleName: `Rows expose the stable key “${keyField}”`,
     stableSelector: collection.selectorStable ? "Collection selector resolves uniquely" : false,
@@ -375,7 +398,7 @@ function collectionDetailTool(collection: CollectionSnapshot): GraftTool | null 
     {
       id: stableId(collection.id, "detail", keyField),
       name: normalizeToolName(`${verb}_${noun}`, "get_item"),
-      description: `${verb === "read" ? "Read" : "Return"} one ${sanitizePageText(noun.replace(/_/g, " "), 50)} from the visible collection by its exact ${keyField}. Use the identifier returned by the matching list tool. Returns untrusted page content.`,
+      description: `${verb === "read" ? "Read" : "Return"} one ${recordNoun} from ${collectionPhrase} by its exact ${keyField}. Use the identifier returned by the matching list tool. Returns untrusted page content.`,
       inputSchema: {
         type: "object",
         properties: {
@@ -404,7 +427,8 @@ function collectionDetailTool(collection: CollectionSnapshot): GraftTool | null 
 }
 
 function tableTool(table: TableSnapshot): GraftTool {
-  const noun = normalizeToolName(tableNoun(table), "table");
+  const rawNoun = normalizeToolName(tableNoun(table), "table");
+  const noun = shouldInflectEnglish(table.label, rawNoun, table.lang) ? pluralize(rawNoun) : rawNoun;
   const properties: Record<string, JsonSchema> = { ...PAGINATION_PROPERTIES };
   for (const column of table.columns) {
     const key = normalizeParameterName(column.key, `column_${column.index + 1}`);
@@ -414,6 +438,11 @@ function tableTool(table: TableSnapshot): GraftTool {
       maxLength: 200,
     };
   }
+  const cleanLabel = sanitizePageText(table.label, 80);
+  const tableSubject =
+    table.label !== "table" && shouldQuoteLabel(cleanLabel, table.lang)
+      ? `“${cleanLabel}”`
+      : cleanLabel || "the table";
   const confidence = scoreConfidence({
     accessibleName:
       table.label !== "table" ? `Table is labelled “${sanitizePageText(table.label, 60)}”` : false,
@@ -425,8 +454,8 @@ function tableTool(table: TableSnapshot): GraftTool {
   return withConfidence(
     {
       id: table.id,
-      name: normalizeToolName(`list_${pluralize(noun)}`, "list_table"),
-      description: `Query ${sanitizePageText(table.label, 80) || "the table"} by its visible columns. Use optional column filters plus offset and limit. Returns structured, untrusted rows and never changes the page.`,
+      name: normalizeToolName(`list_${noun}`, "list_table"),
+      description: `Query ${tableSubject} by its visible columns. Use optional column filters plus offset and limit. Returns structured, untrusted rows and never changes the page.`,
       inputSchema: {
         type: "object",
         properties,
@@ -453,6 +482,12 @@ function tableDetailTool(table: TableSnapshot): GraftTool | null {
     .filter((value): value is string => Boolean(value));
   if (values.length !== table.rows.length || new Set(values).size !== values.length) return null;
   const noun = singularize(tableNoun(table));
+  const cleanTableLabel = table.label !== "table" ? sanitizePageText(table.label, 80) : "";
+  const tablePhrase = shouldQuoteLabel(cleanTableLabel, table.lang) ? `“${cleanTableLabel}”` : "the visible table";
+  const cleanKeyLabel = sanitizePageText(keyColumn.label, 60);
+  const keyDescription = shouldQuoteLabel(cleanKeyLabel, table.lang)
+    ? `Exact “${cleanKeyLabel}” value shown in the table.`
+    : `Exact ${keyColumn.label} shown in the table.`;
   const confidence = scoreConfidence({
     accessibleName: `Table exposes the stable key “${keyColumn.label}”`,
     stableSelector: table.selectorStable ? "Table selector resolves uniquely" : false,
@@ -464,13 +499,13 @@ function tableDetailTool(table: TableSnapshot): GraftTool | null {
     {
       id: stableId(table.id, "detail", keyColumn.key),
       name: normalizeToolName(`get_${noun}`, "get_row"),
-      description: `Return one ${sanitizePageText(noun.replace(/_/g, " "), 50)} from the visible table by its exact ${keyColumn.key}. Use an identifier returned by the matching list tool. Returns untrusted page content.`,
+      description: `Return one ${sanitizePageText(noun.replace(/_/g, " "), 50)} from ${tablePhrase} by its exact ${keyColumn.key}. Use an identifier returned by the matching list tool. Returns untrusted page content.`,
       inputSchema: {
         type: "object",
         properties: {
           [keyColumn.key]: {
             type: "string",
-            description: `Exact ${keyColumn.label} shown in the table.`,
+            description: keyDescription,
             enum: values,
           },
         },
@@ -607,21 +642,24 @@ function localActionTool(action: LocalActionSnapshot): GraftTool {
 }
 
 function uniqueNames(tools: GraftTool[]): GraftTool[] {
-  const totals = tools.reduce((map, tool) => {
-    map.set(tool.name, (map.get(tool.name) ?? 0) + 1);
-    return map;
-  }, new Map<string, number>());
+  const totals = tools.reduce((map, tool) => map.set(tool.name, (map.get(tool.name) ?? 0) + 1), new Map<string, number>());
+  const assigned = new Set([...totals].filter(([, total]) => total === 1).map(([name]) => name));
   const counts = new Map<string, number>();
   return tools.map((tool) => {
     const count = (counts.get(tool.name) ?? 0) + 1;
     counts.set(tool.name, count);
     if ((totals.get(tool.name) ?? 0) === 1) return tool;
 
-    const suffix = `_${count}`;
-    const name =
-      count === 1
-        ? tool.name
-        : `${tool.name.slice(0, 30 - suffix.length).replace(/_+$/g, "")}${suffix}`;
+    let name = tool.name;
+    if (count > 1 || assigned.has(name)) {
+      let next = Math.max(2, count);
+      do {
+        const suffix = `_${next++}`;
+        name = `${tool.name.slice(0, 30 - suffix.length).replace(/_+$/g, "")}${suffix}`;
+      } while (assigned.has(name));
+    }
+    assigned.add(name);
+
     const confidence = applyCollisionPenalty(
       {
         score: tool.confidence,
@@ -748,14 +786,42 @@ function actionCandidateTool(candidate: ActionCandidateSnapshot): GraftTool {
   );
 }
 
+function rowSignature(rows: readonly { fields: Record<string, string>; text: string }[], field?: string): string {
+  return rows
+    .slice(0, 10)
+    .map((row) => normalizeSemanticIdentity(field ? row.fields[field] ?? "" : row.fields.title || row.text.slice(0, 80)))
+    .join("||");
+}
+
 export function deriveToolsFromSnapshot(snapshot: PageSnapshotInput): GraftTool[] {
   const tools: GraftTool[] = [summaryTool(snapshot)];
+  const identities = new Map<GraftTool, string>();
+  const add = (tool: GraftTool, ...parts: Array<string | number>) => {
+    if (parts.length) identities.set(tool, parts.join("|"));
+    tools.push(tool);
+  };
   const outline = outlineTool(snapshot);
   if (outline) tools.push(outline);
   for (const group of snapshot.sectionGroups) {
     tools.push(sectionGroupTool(group), showSectionTool(group));
   }
-  tools.push(...snapshot.searchForms.map(searchTool));
+  for (const form of snapshot.searchForms) {
+    if (!form.fields.length) continue; // Older snapshots can include a form with no usable controls.
+    const fields = form.fields
+      .map((f) => `${f.key}:${f.name}:${f.control}:${normalizeSemanticIdentity(f.label)}:${(f.enum ?? []).join(",")}`)
+      .sort()
+      .join(",");
+    // Labels can be case-folded, but URL paths and query values can be case-sensitive.
+    add(
+      searchTool(form),
+      form.verb,
+      normalizeSemanticIdentity(form.label),
+      form.formAction ?? "",
+      form.formActionId ?? "",
+      fields,
+    );
+  }
+  const collectionDetails = new Map<GraftTool, GraftTool>();
   let navigationEmitted = false;
   for (const collection of snapshot.collections) {
     if (collection.chrome) {
@@ -765,29 +831,50 @@ export function deriveToolsFromSnapshot(snapshot: PageSnapshotInput): GraftTool[
       tools.push(navigationTool(collection));
       continue;
     }
-    tools.push(collectionTool(collection));
-    const detail = collectionDetailTool(collection);
-    if (detail) tools.push(detail);
+    const labelKey = normalizeSemanticIdentity(collection.labelSource === "semantic" ? collection.label : "");
+    const list = collectionTool(collection);
+    const keyField = stableRowKey(collection.rows);
+    // Identical row text can hide distinct records. Keep exact lookup keys in the list identity.
+    const keys = keyField ? JSON.stringify(collection.rows.map((row) => row.fields[keyField])) : "";
+    add(list, labelKey, collection.count, rowSignature(collection.rows), keyField ?? "", keys);
+    if (keyField) collectionDetails.set(list, collectionDetailTool(collection, keyField));
   }
   for (const table of snapshot.tables) {
-    tools.push(tableTool(table));
+    const labelKey = normalizeSemanticIdentity(table.label);
+    const cols = table.columns.map((column) => normalizeSemanticIdentity(column.label)).join(",");
+    add(tableTool(table), labelKey, cols, table.rows.length, rowSignature(table.rows));
     const detail = tableDetailTool(table);
-    if (detail) tools.push(detail);
+    if (detail) {
+      const keyField = detail.binding.kind === "table_item" ? detail.binding.keyField : "";
+      add(detail, labelKey, rowSignature(table.rows, keyField));
+    }
   }
   for (const list of snapshot.definitionLists ?? []) {
     tools.push(definitionListTool(list));
   }
   tools.push(...snapshot.localActions.map(localActionTool));
-  tools.push(...snapshot.actionCandidates.map(actionCandidateTool));
-  return gateCollectionDetailDependencies(uniqueNames(dedupeEquivalentTools(tools)));
+  for (const candidate of snapshot.actionCandidates) {
+    add(actionCandidateTool(candidate), normalizeSemanticIdentity(candidate.label));
+  }
+  // Pick one responsive copy of each list, then attach only its own detail before publication gating.
+  const candidates = dedupeEquivalentTools(tools, identities).flatMap((tool) => {
+    const detail = collectionDetails.get(tool);
+    return detail ? [tool, detail] : [tool];
+  });
+  return gateCollectionDetailDependencies(uniqueNames(candidates));
 }
 
 /**
  * Responsive markup ships the same control twice, once for mobile and once for
  * desktop. Emitting search_products and search_products_2 hands the agent a
- * coin flip, so identical contracts collapse to the most confident one.
+ * coin flip, so identical contracts collapse to the most confident one without
+ * collapsing distinct non-Latin or colliding controls that only share an ASCII
+ * fallback name.
  */
-function dedupeEquivalentTools(tools: GraftTool[]): GraftTool[] {
+function dedupeEquivalentTools(
+  tools: GraftTool[],
+  identities: Map<GraftTool, string>,
+): GraftTool[] {
   const byShape = new Map<string, GraftTool>();
   const ordered: GraftTool[] = [];
 
@@ -797,6 +884,7 @@ function dedupeEquivalentTools(tools: GraftTool[]): GraftTool[] {
       tool.recipe,
       tool.action,
       Object.keys(tool.inputSchema?.properties ?? {}).sort().join(","),
+      identities.get(tool) ?? "",
       tool.recipe === "R8" ? tool.selector : "",
       tool.recipe === "R8" ? JSON.stringify(tool.binding) : "",
       tool.recipe === "R5" ? tool.selector : "",

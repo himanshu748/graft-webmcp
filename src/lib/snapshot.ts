@@ -9,6 +9,8 @@ import {
   nounFromLabel,
   normalizeParameterName,
   normalizeWhitespace,
+  readDocumentLang,
+  readElementLang,
   sanitizePageText,
   stableId,
   pluralize,
@@ -368,6 +370,7 @@ function snapshotCollections(root: ParentNode): CollectionSnapshot[] {
     return {
       id: stableId("collection", selector),
       label: described.label,
+      lang: readElementLang(parent),
       chrome,
       labelSource: described.source,
       selector,
@@ -386,7 +389,7 @@ function uniqueColumnKey(label: string, used: Set<string>, index: number): strin
   let suffix = 2;
   while (used.has(key)) {
     const tail = `_${suffix}`;
-    key = `${base.slice(0, 30 - tail.length)}${tail}`;
+    key = `${base.slice(0, 30 - tail.length).replace(/_+$/g, "")}${tail}`;
     suffix += 1;
   }
   used.add(key);
@@ -564,6 +567,7 @@ function snapshotTables(root: ParentNode): TableSnapshot[] {
     tables.push({
       id: stableId("table", selectorInfo.selector),
       label,
+      lang: readElementLang(element),
       selector: selectorInfo.selector,
       columns,
       rows: snapshotTableRows(table, columns, headerRow),
@@ -804,7 +808,7 @@ function searchVerb(form: HTMLFormElement): "search" | "filter" {
     form.querySelector('button[type="submit"], input[type="submit"], button:not([type])')?.textContent,
     50,
   );
-  return /^filter\b/i.test(submitText) ? "filter" : "search";
+  return /^filtern?\b/i.test(submitText) ? "filter" : "search";
 }
 
 function finiteNumber(value: string): number | undefined {
@@ -813,7 +817,7 @@ function finiteNumber(value: string): number | undefined {
   return Number.isFinite(number) ? number : undefined;
 }
 
-function searchFields(form: HTMLFormElement): SearchFormFieldSnapshot[] {
+function searchFields(form: HTMLFormElement, primaryInput: HTMLInputElement): SearchFormFieldSnapshot[] {
   const used = new Set<string>();
   const fields: SearchFormFieldSnapshot[] = [];
   const controls = form.querySelectorAll<HTMLInputElement | HTMLSelectElement>("input, select");
@@ -824,12 +828,13 @@ function searchFields(form: HTMLFormElement): SearchFormFieldSnapshot[] {
       }
     }
     const rawKey = control.getAttribute("name") || control.id;
-    if (!rawKey) continue;
-    let key = normalizeParameterName(rawKey);
+    if (!rawKey || control.matches(":disabled, [readonly]") || !isElementVisible(control)) continue;
+    const baseKey = normalizeParameterName(rawKey, control === primaryInput ? "query" : `field_${fields.length + 1}`);
+    let key = baseKey;
     let suffix = 2;
     while (used.has(key)) {
       const tail = `_${suffix}`;
-      key = `${normalizeParameterName(rawKey).slice(0, 30 - tail.length)}${tail}`;
+      key = `${baseKey.slice(0, 30 - tail.length).replace(/_+$/g, "")}${tail}`;
       suffix += 1;
     }
     used.add(key);
@@ -862,28 +867,54 @@ function searchFields(form: HTMLFormElement): SearchFormFieldSnapshot[] {
   return fields;
 }
 
+function resolvedSearchAction(form: HTMLFormElement): string {
+  // A control named "action" can shadow form.action.
+  const raw = form.getAttribute("action");
+  if (!raw) return form.ownerDocument.URL;
+  try {
+    return new URL(raw, form.ownerDocument.baseURI).href;
+  } catch {
+    // A detached document may have no usable base for a relative action.
+    return raw;
+  }
+}
+
 function snapshotSearchForms(root: ParentNode): SearchFormSnapshot[] {
   const forms: SearchFormSnapshot[] = [];
   for (const element of root.querySelectorAll("form")) {
     if (!isElementVisible(element) || isGraftIgnored(element)) continue;
     const form = element as HTMLFormElement;
     const inputs = [...form.querySelectorAll<HTMLInputElement>("input")];
-    const input = inputs.find(isSearchInput);
+    const input =
+      inputs.find(isSearchInput) ??
+      (form.getAttribute("role") === "search"
+        ? inputs.find((c) => isElementVisible(c) && ["text", "search"].includes((c.getAttribute("type") ?? "text").toLowerCase()))
+        : undefined);
     if (!input || input.disabled) continue;
+    const fields = searchFields(form, input);
+    if (!fields.length) continue;
     const selectorInfo = createSelector(form);
     const inputSelectorInfo = createSelector(input);
-    const label = searchLabel(form, input);
+    const liveEndpoint = form.getAttribute("data-graft-action");
+    const destination = liveEndpoint ?? resolvedSearchAction(form);
+    const lang = form.hasAttribute("lang") || form.hasAttribute("xml:lang")
+      ? readElementLang(form)
+      : readElementLang(input);
     forms.push({
       id: stableId("search", selectorInfo.selector, inputSelectorInfo.selector),
-      label,
+      label: searchLabel(form, input),
+      lang,
+      formAction: sanitizePageText(destination, 200) || undefined,
+      // Percent-encoding can push distinct paths or query values past the display limit.
+      formActionId: stableId(destination),
       selector: selectorInfo.selector,
       inputSelector: inputSelectorInfo.selector,
       inputName: input.name || "query",
       accessibleName: getAccessibleName(input),
       selectorStable: selectorInfo.stable && inputSelectorInfo.stable,
       verb: searchVerb(form),
-      fields: searchFields(form),
-      liveEndpoint: form.getAttribute("data-graft-action"),
+      fields,
+      liveEndpoint,
     });
   }
   return forms.slice(0, 6);
@@ -977,6 +1008,7 @@ function snapshotActionCandidates(root: ParentNode): ActionCandidateSnapshot[] {
     candidates.push({
       id: stableId("action", group.label, String(group.controls.length)),
       label: group.label,
+      lang: readElementLang(first),
       verb: ACTION_VERB.exec(group.label)?.[0]?.toLowerCase() ?? "submit",
       selector: createSelector(first).selector,
       count: group.controls.length,
@@ -994,6 +1026,7 @@ function snapshotHeadings(root: ParentNode): PageSnapshot["headings"] {
       level: Number(heading.tagName.slice(1)),
       text: sanitizePageText(heading.textContent, 180),
       selector: createSelector(heading).selector,
+      lang: readElementLang(heading),
     }))
     .filter((heading) => heading.text)
     .slice(0, 80);
@@ -1002,6 +1035,7 @@ function snapshotHeadings(root: ParentNode): PageSnapshot["headings"] {
 export function deriveSnapshot(root: ParentNode = document): PageSnapshot {
   const ownerDocument = root.nodeType === 9 ? (root as Document) : root.ownerDocument ?? document;
   const title = sanitizePageText(ownerDocument.title || "Untitled page", 180);
+  const lang = readDocumentLang(root);
   const description = sanitizePageText(
     ownerDocument.querySelector<HTMLMetaElement>('meta[name="description"]')?.content,
     300,
@@ -1014,6 +1048,7 @@ export function deriveSnapshot(root: ParentNode = document): PageSnapshot {
   return {
     title,
     url: ownerDocument.location?.href ?? "",
+    lang,
     description,
     mainText: main ? visibleText(main, 3_000) : "",
     headings: snapshotHeadings(root),
@@ -1075,6 +1110,7 @@ export function snapshotFingerprint(snapshot: PageSnapshotInput): string {
   return stableId(
     snapshot.url,
     snapshot.title,
+    snapshot.lang ?? "",
     snapshot.headings.map((heading) => `${heading.level}:${heading.text}`).join("|"),
     snapshot.sectionGroups
       .map((group) => `${group.selector}:${group.noun}:${group.sections.map((section) => section.id).join(",")}`)

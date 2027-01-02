@@ -43,14 +43,55 @@ export function sanitizePageText(value: unknown, maxLength = 120): string {
   return `${text.slice(0, Math.max(0, maxLength - 1)).trimEnd()}…`;
 }
 
-export function normalizeToolName(value: string, fallback = "page_tool"): string {
-  const normalized = normalizeWhitespace(value)
+const LATIN_TRANSLITERATIONS: Readonly<Record<string, string>> = {
+  ß: "ss", æ: "ae", œ: "oe", ø: "o", ł: "l", đ: "d", ð: "d", þ: "th", ı: "i",
+};
+const SAFE_LANG_TAG = /^[A-Za-z]{1,8}(?:-[A-Za-z0-9]{1,8})*$/;
+const NON_ASCII_LETTER = /(?![A-Za-z])[\p{L}\p{M}]/u;
+
+export function isNonEnglishLang(lang?: string): boolean {
+  const primary = lang?.toLowerCase().split("-")[0];
+  return Boolean(primary && primary !== "en");
+}
+
+export function hasNonAsciiLetters(value: string): boolean {
+  return NON_ASCII_LETTER.test(value);
+}
+
+export function readElementLang(element: Element | null): string | undefined {
+  for (let current = element, steps = 0; current && steps < 100; steps += 1, current = current.parentElement) {
+    const attr = current.hasAttribute("lang") ? "lang" : current.hasAttribute("xml:lang") ? "xml:lang" : null;
+    if (!attr) continue;
+    const raw = normalizeWhitespace(current.getAttribute(attr)).replace(/_/g, "-");
+    return raw && raw.length <= 35 && SAFE_LANG_TAG.test(raw) ? raw : undefined;
+  }
+  return undefined;
+}
+
+export function readDocumentLang(root: ParentNode): string | undefined {
+  if (root.nodeType === 1) return readElementLang(root as Element);
+  const ownerDocument = getOwnerDocument(root);
+  return readElementLang(ownerDocument.body ?? ownerDocument.documentElement);
+}
+
+export function transliterateAscii(value: string): string {
+  return normalizeWhitespace(value)
     .normalize("NFKD")
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
+    .replace(/[ßæœøłđðþı]/g, (char) => LATIN_TRANSLITERATIONS[char] ?? char);
+}
+
+export function normalizeSemanticIdentity(value: unknown): string {
+  return normalizeWhitespace(value).normalize("NFKC").toLowerCase();
+}
+
+export function normalizeToolName(value: string, fallback = "page_tool"): string {
+  const normalized = transliterateAscii(value)
     .replace(/[^a-z0-9]+/g, "_")
     .replace(/^_+|_+$/g, "")
     .replace(/_+/g, "_");
+  if (!normalized) return fallback;
   const withLetter = /^[a-z]/.test(normalized) ? normalized : `tool_${normalized}`;
   const clipped = withLetter.slice(0, 30).replace(/_+$/g, "");
   return clipped || fallback;
@@ -315,12 +356,12 @@ export function pluralize(value: string): string {
 }
 
 export function nounFromLabel(label: string, fallback: string): string {
-  const cleaned = sanitizePageText(label, 70)
-    .toLowerCase()
+  const cleaned = transliterateAscii(sanitizePageText(label, 70))
     .replace(/\b(search|find|browse|view|show|all|our|the|a|an|for|by)\b/g, " ")
     .replace(/[^a-z0-9]+/g, " ")
     .trim();
   const tokens = cleaned.split(/\s+/).filter(Boolean);
+  if (tokens.length === 0 || tokens.every((token) => /^\d+$/.test(token))) return fallback;
   return tokens.slice(-2).join("_") || fallback;
 }
 

@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <title>Werkstatt Katalog &amp; Übersicht</title>
+</head>
+<body>
+  <header>
+    <form class="mobile-search" role="search" action="/de/buecher" method="get">
+      <label for="mobile-bucher-q">Bücher</label>
+      <input id="mobile-bucher-q" name="query" type="search">
+      <button type="submit">Suchen</button>
+    </form>
+  </header>
+  <main>
+    <h1>Werkstatt Katalog &amp; Übersicht</h1>
+    <section>
+      <h2>Bücher</h2>
+      <form id="bucher-form" role="search" action="/de/buecher" method="get">
+        <label for="bucher-q">Bücher</label>
+        <input id="bucher-q" name="query" type="search">
+        <button type="submit">Suchen</button>
+      </form>
+    </section>
+    <section>
+      <h2>Zubehör</h2>
+      <form id="zubehor-form" role="search" action="/de/zubehoer" method="get">
+        <label for="zubehor-q">Zubehör</label>
+        <input id="zubehor-q" name="query" type="search">
+        <button type="submit">Filtern</button>
+      </form>
+    </section>
+    <section>
+      <h2>Geräte</h2>
+      <ul role="list">
+        <li role="listitem"><h3>Lötkolben kompakt</h3><p>Für die Werkstatt</p></li>
+        <li role="listitem"><h3>Prüfgerät digital</h3><p>Messbereich 600V</p></li>
+        <li role="listitem"><h3>Fräskopf präzise</h3><p>Für Holz und Alu</p></li>
+      </ul>
+    </section>
+    <section lang="de-AT">
+      <h2>Straßen &amp; Städte</h2>
+      <ul>
+        <li><h3>Mühlstraße Wien</h3><p>Abholstelle Süd</p></li>
+        <li><h3>Bäckerstraße Graz</h3><p>Werkstatt Mitte</p></li>
+        <li><h3>Schloßstraße Linz</h3><p>Servicepunkt Nord</p></li>
+      </ul>
+    </section>
+    <section>
+      <table id="preise-tabelle">
+        <caption>Größen &amp; Preise</caption>
+        <thead><tr><th>Größe</th><th>Stückzahl</th><th>Straße</th></tr></thead>
+        <tbody>
+          <tr><td>Groß</td><td>10</td><td>Mühlstraße 4</td></tr>
+          <tr><td>Mittel</td><td>25</td><td>Bäckerstraße 8</td></tr>
+        </tbody>
+      </table>
+    </section>
+  </main>
+</body>
+</html>
