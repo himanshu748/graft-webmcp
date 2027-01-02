@@ -21,6 +21,7 @@ import type {
   DefinitionListSnapshot,
   LocalActionSnapshot,
   PageSnapshot,
+  PageSnapshotInput,
   SearchFormSnapshot,
   SearchFormFieldSnapshot,
   SectionGroupSnapshot,
@@ -1070,7 +1071,7 @@ export function searchNoun(form: SearchFormSnapshot): string {
   return nounFromLabel(form.label.replace(/catalogue/gi, "catalog"), "site");
 }
 
-export function snapshotFingerprint(snapshot: PageSnapshot): string {
+export function snapshotFingerprint(snapshot: PageSnapshotInput): string {
   return stableId(
     snapshot.url,
     snapshot.title,

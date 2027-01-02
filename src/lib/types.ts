@@ -155,6 +155,11 @@ export interface PageSnapshot {
   actionCandidates: ActionCandidateSnapshot[];
 }
 
+/** Stored snapshots from before R5 have no definitionLists field. */
+export type PageSnapshotInput = Omit<PageSnapshot, "definitionLists"> & {
+  definitionLists?: DefinitionListSnapshot[];
+};
+
 export interface ActionCandidateSnapshot {
   id: string;
   label: string;

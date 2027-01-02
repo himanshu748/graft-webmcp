@@ -24,6 +24,7 @@ import type {
   JsonSchema,
   LocalActionSnapshot,
   PageSnapshot,
+  PageSnapshotInput,
   SearchFormSnapshot,
   SearchFormFieldSnapshot,
   SectionGroupSnapshot,
@@ -74,7 +75,7 @@ function withConfidence(
   };
 }
 
-function summaryTool(snapshot: PageSnapshot): GraftTool {
+function summaryTool(snapshot: PageSnapshotInput): GraftTool {
   const confidence = scoreConfidence({ overrideScore: 100 });
   return withConfidence(
     {
@@ -96,7 +97,7 @@ function summaryTool(snapshot: PageSnapshot): GraftTool {
   );
 }
 
-function outlineTool(snapshot: PageSnapshot): GraftTool | null {
+function outlineTool(snapshot: PageSnapshotInput): GraftTool | null {
   if (snapshot.headings.length < 2) return null;
   const confidence = scoreConfidence({
     accessibleName: "Heading text provides an accessible outline",
@@ -747,7 +748,7 @@ function actionCandidateTool(candidate: ActionCandidateSnapshot): GraftTool {
   );
 }
 
-export function deriveToolsFromSnapshot(snapshot: PageSnapshot): GraftTool[] {
+export function deriveToolsFromSnapshot(snapshot: PageSnapshotInput): GraftTool[] {
   const tools: GraftTool[] = [summaryTool(snapshot)];
   const outline = outlineTool(snapshot);
   if (outline) tools.push(outline);

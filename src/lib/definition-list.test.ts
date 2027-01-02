@@ -68,13 +68,15 @@ describe("definition-list lookup recipe (R5)", () => {
     vi.unstubAllGlobals();
   });
 
-  it("treats a stored snapshot without definitionLists like one with no lists", () => {
+  it("treats missing or undefined definitionLists in stored snapshots like an empty list", () => {
     const { snapshot, tools } = compileDocument(inlineDocument(catalogHtml, "/catalog.html"));
-    const stored = JSON.parse(JSON.stringify(snapshot));
-    delete stored.definitionLists;
+    const { definitionLists, ...stored } = snapshot;
+    expect(definitionLists).toEqual([]);
 
-    expect(deriveToolsFromSnapshot(stored)).toEqual(tools);
-    expect(snapshotFingerprint(stored)).toBe(snapshotFingerprint(snapshot));
+    for (const input of [stored, { ...stored, definitionLists: undefined }]) {
+      expect(deriveToolsFromSnapshot(input)).toEqual(tools);
+      expect(snapshotFingerprint(input)).toBe(snapshotFingerprint(snapshot));
+    }
   });
 
   it.each(["plain", "sanitized"] as const)(
